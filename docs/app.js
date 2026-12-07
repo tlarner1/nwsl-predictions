@@ -1,0 +1,1180 @@
+/* ==========================================================================
+   NWSL Elo Projections — Interactive Application Logic
+   Exact Dixon-Coles Match Engine + Multi-Mode Season Views + Depth Charts
+   ========================================================================== */
+
+(() => {
+  "use strict";
+
+  const state = {
+    data: null,
+    activeKey: "primary", // "primary" | "archive"
+    activeView: "rankings",
+    sortCol: null,
+    sortDir: "desc",
+    movesFilter: { q: "", club: "ALL", type: "ALL" },
+    drawerClub: null,
+    drawerPosGroup: "ALL",
+  };
+
+  /* ---------- Formatting & Color Helpers ---------- */
+
+  const esc = (s) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const fmtPct = (v, d = 1) =>
+    v == null || Number.isNaN(v) ? "—" : `${(v * 100).toFixed(d)}%`;
+
+  const fmtNum = (v, d = 1, forceSign = false) => {
+    if (v == null || Number.isNaN(v)) return "—";
+    const s = Number(v).toFixed(d);
+    if (forceSign && Number(v) > 0) return `+${s}`;
+    return s;
+  };
+
+  const fmtInt = (v) =>
+    v == null || Number.isNaN(v) ? "—" : Math.round(Number(v)).toLocaleString("en-US");
+
+  const fmtHumanDate = (iso) => {
+    if (!iso) return "";
+    const parts = String(iso).split("-").map(Number);
+    if (parts.length !== 3) return iso;
+    const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+    return dt.toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  };
+
+  function probToAmerican(p) {
+    const c = Math.max(0.001, Math.min(0.999, p));
+    const odds = c >= 0.5 ? Math.round((c / (1 - c)) * -100) : Math.round(((1 - c) / c) * 100);
+    return odds > 0 ? `+${odds}` : `${odds}`;
+  }
+
+  function lerpColor(hexA, hexB, t) {
+    const u = Math.max(0, Math.min(1, t));
+    const a = parseInt(hexA.slice(1), 16);
+    const b = parseInt(hexB.slice(1), 16);
+    const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+    const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+    const r = Math.round(ar + (br - ar) * u);
+    const g = Math.round(ag + (bg - ag) * u);
+    const bl = Math.round(ab + (bb - ab) * u);
+    return `rgb(${r}, ${g}, ${bl})`;
+  }
+
+  function scaleHeat(val, min, max, palette = "teal") {
+    const t = max > min ? Math.max(0, Math.min(1, (val - min) / (max - min))) : 0.5;
+    let bg;
+    if (palette === "teal") {
+      bg = t < 0.5 ? lerpColor("#F5F9F8", "#99D5C9", t * 2) : lerpColor("#99D5C9", "#0E6B5E", (t - 0.5) * 2);
+    } else if (palette === "amber") {
+      bg = t < 0.5 ? lerpColor("#FFFFFF", "#FCD98D", t * 2) : lerpColor("#FCD98D", "#C85A17", (t - 0.5) * 2);
+    } else {
+      bg = t < 0.5 ? lerpColor("#FFFFFF", "#9ECAE1", t * 2) : lerpColor("#9ECAE1", "#1B5E9E", (t - 0.5) * 2);
+    }
+    const text = t > 0.68 ? "#FFFFFF" : "#14171A";
+    return `background:${bg};color:${text};`;
+  }
+
+  function logoFor(teamName) {
+    const b = currentBundle();
+    const hit = (b.teams || []).find((t) => t.team === teamName);
+    if (hit && hit.logo) return hit.logo;
+    const slug = String(teamName || "").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    return `assets/logos/${slug}.png`;
+  }
+
+  function currentBundle() {
+    if (state.activeKey === "archive" && state.data.archive) return state.data.archive;
+    return state.data.primary;
+  }
+
+  function primaryMovesBundle() {
+    return state.data.primary;
+  }
+
+  /* ---------- Exact Dixon-Coles Math (matches nwsl_prediction_model.R) ---------- */
+
+  const FACT = [1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880, 3628800, 39916800, 479001600];
+
+  function dpois(k, lam) {
+    if (lam <= 0) return k === 0 ? 1 : 0;
+    return (Math.exp(-lam) * Math.pow(lam, k)) / FACT[k];
+  }
+
+  function dcScorelineMatrix(eGh, eGa, rho = 0.08, maxG = 12) {
+    const n = maxG + 1;
+    const pH = Array.from({ length: n }, (_, k) => dpois(k, eGh));
+    const pA = Array.from({ length: n }, (_, k) => dpois(k, eGa));
+    const mat = Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, j) => pH[i] * pA[j])
+    );
+
+    if (Math.abs(rho) > 1e-8) {
+      mat[0][0] *= Math.max(1e-6, 1 - eGh * eGa * rho);
+      mat[1][0] *= Math.max(1e-6, 1 + eGa * rho);
+      mat[0][1] *= Math.max(1e-6, 1 + eGh * rho);
+      mat[1][1] *= Math.max(1e-6, 1 - rho);
+    }
+
+    let total = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) total += mat[i][j];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) mat[i][j] /= total;
+    return mat;
+  }
+
+  function evaluateMatch(teamA, teamB, venue, params) {
+    const halfHfa = (params.home_field ?? 30.0) / 2;
+    const avgG = params.avg_goals ?? 1.35;
+    const rho = params.dc_rho ?? 0.08;
+
+    let hfaA = 0, hfaB = 0;
+    if (venue === "home_a") { hfaA = halfHfa; hfaB = -halfHfa; }
+    else if (venue === "home_b") { hfaA = -halfHfa; hfaB = halfHfa; }
+
+    const eGa = avgG * Math.pow(10, (teamA.bO_Elo - teamB.bD_Elo + hfaA) / 400);
+    const eGb = avgG * Math.pow(10, (teamB.bO_Elo - teamA.bD_Elo + hfaB) / 400);
+
+    const mat90 = dcScorelineMatrix(eGa, eGb, rho, 12);
+    let pA90 = 0, pD90 = 0, pB90 = 0;
+    for (let i = 0; i <= 12; i++) {
+      for (let j = 0; j <= 12; j++) {
+        if (i > j) pA90 += mat90[i][j];
+        else if (i === j) pD90 += mat90[i][j];
+        else pB90 += mat90[i][j];
+      }
+    }
+
+    // 30-min Extra Time Poisson (E[G]/3) + 50/50 PK shootout
+    const matET = dcScorelineMatrix(eGa / 3, eGb / 3, 0, 6);
+    let pAet = 0, pDet = 0, pBet = 0;
+    for (let i = 0; i <= 6; i++) {
+      for (let j = 0; j <= 6; j++) {
+        if (i > j) pAet += matET[i][j];
+        else if (i === j) pDet += matET[i][j];
+        else pBet += matET[i][j];
+      }
+    }
+
+    const pAdvA = pA90 + pD90 * (pAet + 0.5 * pDet);
+    const pAdvB = 1 - pAdvA;
+
+    return {
+      eGa, eGb, mat90,
+      pA90, pD90, pB90,
+      pAdvA, pAdvB,
+      pWinET_A: pD90 * pAet,
+      pWinET_B: pD90 * pBet,
+      pPK: pD90 * pDet,
+    };
+  }
+
+  /* ---------- Navigation & Season Switching ---------- */
+
+  function bindGlobalEvents() {
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    const btnPrimary = document.getElementById("btn-season-primary");
+    const btnArchive = document.getElementById("btn-season-archive");
+
+    btnPrimary.addEventListener("click", () => {
+      state.activeKey = "primary";
+      state.sortCol = null;
+      updateSeasonButtons();
+      renderAllActive();
+    });
+    btnArchive.addEventListener("click", () => {
+      if (!state.data.archive) return;
+      state.activeKey = "archive";
+      state.sortCol = null;
+      updateSeasonButtons();
+      renderAllActive();
+    });
+
+    // Drawer close
+    document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+    document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeDrawer();
+    });
+
+    // Simulator controls
+    ["sim-team-a", "sim-team-b", "sim-venue", "sim-format"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", renderSimulatorOutput);
+    });
+    document.getElementById("sim-swap-btn").addEventListener("click", () => {
+      const a = document.getElementById("sim-team-a");
+      const b = document.getElementById("sim-team-b");
+      const tmp = a.value;
+      a.value = b.value;
+      b.value = tmp;
+      renderSimulatorOutput();
+    });
+
+    // Moves filters
+    document.getElementById("moves-search").addEventListener("input", (e) => {
+      state.movesFilter.q = e.target.value.trim().toLowerCase();
+      renderMovesTable();
+    });
+    document.getElementById("moves-club-filter").addEventListener("change", (e) => {
+      state.movesFilter.club = e.target.value;
+      renderMovesTable();
+    });
+  }
+
+  function updateSeasonButtons() {
+    const p = state.data.primary;
+    const a = state.data.archive;
+    const btnP = document.getElementById("btn-season-primary");
+    const btnA = document.getElementById("btn-season-archive");
+
+    const modeLabel = (m) =>
+      m === "preseason" ? "Preseason" : m === "playoffs" ? "Playoffs" : "Season";
+    btnP.textContent = `${p.season} ${modeLabel(p.mode)}`;
+    btnP.classList.toggle("active", state.activeKey === "primary");
+
+    if (a) {
+      btnA.hidden = false;
+      btnA.textContent = `${a.season} ${modeLabel(a.mode)} Replay`;
+      btnA.classList.toggle("active", state.activeKey === "archive");
+    } else {
+      btnA.hidden = true;
+    }
+
+    const b = currentBundle();
+    document.getElementById("as-of-meta").textContent =
+      `Snapshot: ${fmtHumanDate(b.as_of_date)} · ${b.mode.replace("_", " ").toUpperCase()}`;
+  }
+
+  function switchView(view) {
+    state.activeView = view;
+    document.querySelectorAll(".nav-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === view);
+    });
+    document.querySelectorAll(".view-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `view-${view}`);
+    });
+    if (view === "landscape") renderLandscape();
+  }
+
+  /* ---------- View 1: Rankings, Summary Strip, Match Odds, SOS ---------- */
+
+  function renderSummaryStrip(bundle) {
+    const el = document.getElementById("summary-strip");
+    const teams = bundle.teams || [];
+    if (!teams.length) { el.innerHTML = ""; return; }
+
+    let tiles = [];
+    if (bundle.mode === "preseason") {
+      const top = [...teams].sort((a, b) => b.b_Elo - a.b_Elo)[0];
+      const biggestGain = [...teams].sort((a, b) => (b.roster_adj ?? 0) - (a.roster_adj ?? 0))[0];
+      const avgRet = teams.reduce((acc, t) => acc + (t.continuity_pct ?? 0), 0) / teams.length;
+      const moveCount = (bundle.moves || []).length;
+
+      tiles = [
+        {
+          label: `#1 Projected (${bundle.season})`,
+          value: `<img src="${esc(top.logo)}" alt="" /><span>${esc(top.team)}</span>`,
+          sub: `<span class="mono">${fmtNum(top.ovr_disp, 1)}</span> overall · Off ${fmtNum(top.off_disp, 1)} / Def ${fmtNum(top.def_disp, 1)}`,
+        },
+        {
+          label: "Largest Roster Boost",
+          value: `<img src="${esc(biggestGain.logo)}" alt="" /><span>${esc(biggestGain.team)}</span>`,
+          sub: `<span class="mono delta-pos">${fmtNum(biggestGain.roster_adj, 1, true)}</span> Elo pts from projected depth chart`,
+        },
+        {
+          label: "League Returning Minutes",
+          value: `<span class="mono">${fmtPct(avgRet, 1)}</span>`,
+          sub: "Average 2026 starter & rotation continuity across 16 clubs",
+        },
+        {
+          label: "Verified Offseason Moves",
+          value: `<span class="mono">${moveCount}</span>`,
+          sub: "Transfers, free agents, loans & SEI updates tracked",
+        },
+      ];
+    } else if (bundle.mode === "regular_season") {
+      const shieldFav = [...teams].sort((a, b) => b.shield - a.shield)[0];
+      const titleFav = [...teams].sort((a, b) => b.champion - a.champion)[0];
+      const nOdds = (bundle.match_odds || []).length;
+      tiles = [
+        {
+          label: "NWSL Shield Favorite",
+          value: `<img src="${esc(shieldFav.logo)}" alt="" /><span>${esc(shieldFav.team)}</span>`,
+          sub: `<span class="mono">${fmtPct(shieldFav.shield, 1)}</span> Shield · <span class="mono">${fmtNum(shieldFav.points, 1)}</span> exp. pts`,
+        },
+        {
+          label: "Championship Favorite",
+          value: `<img src="${esc(titleFav.logo)}" alt="" /><span>${esc(titleFav.team)}</span>`,
+          sub: `<span class="mono">${fmtPct(titleFav.champion, 1)}</span> to win NWSL Championship`,
+        },
+        {
+          label: "Upcoming Fixtures Priced",
+          value: `<span class="mono">${nOdds}</span>`,
+          sub: "Dixon-Coles 3-way odds & fair American moneylines",
+        },
+        {
+          label: "Monte Carlo Engine",
+          value: `<span class="mono">${fmtInt(state.data.model_params.n_sims)}</span>`,
+          sub: "Simulated full seasons + 8-team fixed playoff bracket",
+        },
+      ];
+    } else {
+      const fav = [...teams].sort((a, b) => b.champ_prob - a.champ_prob)[0];
+      const alive = teams.filter((t) => t.alive).length;
+      tiles = [
+        {
+          label: "Title Favorite",
+          value: `<img src="${esc(fav.logo)}" alt="" /><span>${esc(fav.team)}</span>`,
+          sub: `<span class="mono">${fmtPct(fav.champ_prob, 1)}</span> Championship probability`,
+        },
+        {
+          label: "Clubs Remaining",
+          value: `<span class="mono">${alive} of ${teams.length}</span>`,
+          sub: "Single-elimination 90m + 30m ET + PK bracket",
+        },
+        {
+          label: "Upcoming Playoff Ties",
+          value: `<span class="mono">${(bundle.match_odds || []).length}</span>`,
+          sub: "Exact Dixon-Coles 90m & To-Advance lines",
+        },
+        {
+          label: "Simulations",
+          value: `<span class="mono">${fmtInt(state.data.model_params.n_sims)}</span>`,
+          sub: `As of ${fmtHumanDate(bundle.as_of_date)}`,
+        },
+      ];
+    }
+
+    el.innerHTML = tiles
+      .map(
+        (t) => `
+      <div class="stat-tile">
+        <div class="stat-label">${esc(t.label)}</div>
+        <div class="stat-value">${t.value}</div>
+        <div class="stat-sub">${t.sub}</div>
+      </div>`
+      )
+      .join("");
+  }
+
+  function getTableColumns(mode) {
+    if (mode === "preseason") {
+      return [
+        { key: "rank", label: "#", align: "left", defaultDir: "asc" },
+        { key: "team", label: "Club", align: "left", defaultDir: "asc" },
+        { key: "end_disp", label: "End 2026", defaultDir: "desc" },
+        { key: "continuity_pct", label: "Ret. Min", defaultDir: "desc" },
+        { key: "roster_adj", label: "Roster Adj", defaultDir: "desc" },
+        { key: "off_disp", label: "Off. Elo", defaultDir: "desc" },
+        { key: "def_disp", label: "Def. Elo", defaultDir: "desc" },
+        { key: "ovr_disp", label: "Proj 2027", defaultDir: "desc" },
+      ];
+    }
+    if (mode === "regular_season") {
+      return [
+        { key: "rank", label: "#", align: "left", defaultDir: "asc" },
+        { key: "team", label: "Club", align: "left", defaultDir: "asc" },
+        { key: "off_disp", label: "Off. Elo", defaultDir: "desc" },
+        { key: "def_disp", label: "Def. Elo", defaultDir: "desc" },
+        { key: "points", label: "Exp. Pts", defaultDir: "desc" },
+        { key: "pts_change", label: "+/- Pts", defaultDir: "desc" },
+        { key: "avg_GD", label: "Exp. GD", defaultDir: "desc" },
+        { key: "playoff_prob", label: "Playoffs", defaultDir: "desc" },
+        { key: "home_field_prob", label: "Top-4", defaultDir: "desc" },
+        { key: "shield", label: "Shield", defaultDir: "desc" },
+        { key: "champion", label: "Champ", defaultDir: "desc" },
+      ];
+    }
+    return [
+      { key: "seed", label: "Seed", align: "left", defaultDir: "asc" },
+      { key: "team", label: "Club", align: "left", defaultDir: "asc" },
+      { key: "off_disp", label: "Off. Elo", defaultDir: "desc" },
+      { key: "def_disp", label: "Def. Elo", defaultDir: "desc" },
+      { key: "semi_prob", label: "Semis", defaultDir: "desc" },
+      { key: "final_prob", label: "Final", defaultDir: "desc" },
+      { key: "champ_prob", label: "Title", defaultDir: "desc" },
+    ];
+  }
+
+  function renderRankingsTable(bundle) {
+    const cols = getTableColumns(bundle.mode);
+    const hasDepth = bundle.depth_charts && Object.keys(bundle.depth_charts).length > 0;
+
+    // Set headers
+    document.getElementById("rankings-title").textContent =
+      bundle.mode === "preseason"
+        ? `${bundle.season} NWSL Preseason Power Rankings`
+        : bundle.mode === "regular_season"
+        ? `${bundle.season} NWSL Season Projections`
+        : `${bundle.season} NWSL Playoff Projections`;
+
+    document.getElementById("rankings-subtitle").textContent = hasDepth
+      ? "Click any column header to sort. Click any club row to inspect its projected depth chart & offseason moves."
+      : "Click any column header to sort. Historical replay from the tuned 2022–2026 core Elo + Dixon-Coles engine.";
+
+    const defaultSort = bundle.mode === "preseason" ? "ovr_disp" : bundle.mode === "regular_season" ? "points" : "champ_prob";
+    const sortCol = state.sortCol || defaultSort;
+    const sortDir = state.sortCol ? state.sortDir : "desc";
+
+    const thead = document.getElementById("rankings-thead");
+    thead.innerHTML = `<tr>${cols
+      .map((c) => {
+        const isSorted = c.key === sortCol;
+        const arrow = isSorted ? (sortDir === "asc" ? "&#9650;" : "&#9660;") : "&#8597;";
+        return `<th class="sortable ${c.align === "left" ? "col-left" : ""} ${isSorted ? "sorted" : ""}" data-col="${c.key}">${c.label}<span class="sort-ind">${arrow}</span></th>`;
+      })
+      .join("")}</tr>`;
+
+    thead.querySelectorAll("th.sortable").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.col;
+        if (state.sortCol === key) {
+          state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
+        } else {
+          const def = cols.find((c) => c.key === key)?.defaultDir || "desc";
+          state.sortCol = key;
+          state.sortDir = def;
+        }
+        renderRankingsTable(bundle);
+      });
+    });
+
+    const teams = [...(bundle.teams || [])].sort((a, b) => {
+      const av = a[sortCol], bv = b[sortCol];
+      if (typeof av === "string") return sortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
+      return sortDir === "asc" ? (av ?? -999) - (bv ?? -999) : (bv ?? -999) - (av ?? -999);
+    });
+
+    const ovrVals = teams.map((t) => t.ovr_disp);
+    const minOvr = Math.min(...ovrVals), maxOvr = Math.max(...ovrVals);
+    const showCutline = (sortCol === defaultSort && sortDir === "desc") || (sortCol === "rank" && sortDir === "asc");
+
+    const tbody = document.getElementById("rankings-tbody");
+    tbody.innerHTML = teams
+      .map((t, idx) => {
+        const isCut = showCutline && bundle.mode !== "playoffs" && idx === 7;
+        const clickCls = hasDepth ? "clickable" : "";
+        const hint = hasDepth ? `<span class="club-inspect-hint">Depth chart &rarr;</span>` : "";
+
+        if (bundle.mode === "preseason") {
+          const adjCls = t.roster_adj > 0.05 ? "delta-pos" : t.roster_adj < -0.05 ? "delta-neg" : "delta-flat";
+          const retPct = Math.max(0, Math.min(100, (t.continuity_pct ?? 0) * 100));
+          return `
+            <tr class="${clickCls} ${isCut ? "cutline-row" : ""}" data-club="${esc(t.team)}">
+              <td class="col-left rank-cell">${idx + 1}</td>
+              <td class="col-left"><div class="club-cell"><img class="club-logo" src="${esc(t.logo)}" alt="" loading="lazy" /><span>${esc(t.team)}</span>${hint}</div></td>
+              <td class="mono">${fmtNum(t.end_disp, 1)}</td>
+              <td class="mono"><span class="bar-cell"><span class="mini-bar-track"><span class="mini-bar-fill" style="width:${retPct.toFixed(0)}%"></span></span>${fmtPct(t.continuity_pct, 0)}</span></td>
+              <td class="mono ${adjCls}">${fmtNum(t.roster_adj, 1, true)}</td>
+              <td class="mono">${fmtNum(t.off_disp, 1)}</td>
+              <td class="mono">${fmtNum(t.def_disp, 1)}</td>
+              <td class="heat-cell" style="${scaleHeat(t.ovr_disp, minOvr, maxOvr, "teal")}">${fmtNum(t.ovr_disp, 1)}</td>
+            </tr>`;
+        }
+
+        if (bundle.mode === "regular_season") {
+          const chgCls = t.pts_change > 0.05 ? "delta-pos" : t.pts_change < -0.05 ? "delta-neg" : "delta-flat";
+          return `
+            <tr class="${clickCls} ${isCut ? "cutline-row" : ""}" data-club="${esc(t.team)}">
+              <td class="col-left rank-cell">${idx + 1}</td>
+              <td class="col-left"><div class="club-cell"><img class="club-logo" src="${esc(t.logo)}" alt="" loading="lazy" /><span>${esc(t.team)}</span></div></td>
+              <td class="mono">${fmtNum(t.off_disp, 1)}</td>
+              <td class="mono">${fmtNum(t.def_disp, 1)}</td>
+              <td class="mono" style="font-weight:700">${fmtNum(t.points, 1)}</td>
+              <td class="mono ${chgCls}">${fmtNum(t.pts_change, 1, true)}</td>
+              <td class="mono">${fmtNum(t.avg_GD, 1, true)}</td>
+              <td class="heat-cell" style="${scaleHeat(t.playoff_prob, 0, 1, "amber")}">${fmtPct(t.playoff_prob, 1)}</td>
+              <td class="heat-cell" style="${scaleHeat(t.home_field_prob, 0, 1, "blue")}">${fmtPct(t.home_field_prob, 1)}</td>
+              <td class="heat-cell" style="${scaleHeat(t.shield, 0, 1, "blue")}">${fmtPct(t.shield, 1)}</td>
+              <td class="heat-cell" style="${scaleHeat(t.champion, 0, 1, "amber")}">${fmtPct(t.champion, 1)}</td>
+            </tr>`;
+        }
+
+        return `
+          <tr class="${clickCls}" data-club="${esc(t.team)}">
+            <td class="col-left rank-cell">#${t.seed}</td>
+            <td class="col-left"><div class="club-cell"><img class="club-logo" src="${esc(t.logo)}" alt="" loading="lazy" /><span>${esc(t.team)}</span></div></td>
+            <td class="mono">${fmtNum(t.off_disp, 1)}</td>
+            <td class="mono">${fmtNum(t.def_disp, 1)}</td>
+            <td class="heat-cell" style="${scaleHeat(t.semi_prob, 0, 1, "blue")}">${fmtPct(t.semi_prob, 1)}</td>
+            <td class="heat-cell" style="${scaleHeat(t.final_prob, 0, 1, "blue")}">${fmtPct(t.final_prob, 1)}</td>
+            <td class="heat-cell" style="${scaleHeat(t.champ_prob, 0, 1, "amber")}">${fmtPct(t.champ_prob, 1)}</td>
+          </tr>`;
+      })
+      .join("");
+
+    if (hasDepth) {
+      tbody.querySelectorAll("tr.clickable").forEach((tr) => {
+        tr.addEventListener("click", () => openClubDrawer(tr.dataset.club));
+      });
+    }
+
+    document.getElementById("rankings-footnote").innerHTML =
+      bundle.mode === "preseason"
+        ? `<span>Ratings centered at 100.0 league mean. Continuity-weighted reversion + 3-year ASA g+ depth charts.</span><span>Updated ${fmtHumanDate(bundle.as_of_date)}</span>`
+        : `<span>90% xG / 10% Real Goals Elo · Symmetric HFA (30.0) · Dixon-Coles (&rho; = +0.08) · 10,000 simulations.</span><span>Through ${fmtHumanDate(bundle.as_of_date)}</span>`;
+  }
+
+  function renderMatchOddsAndSOS(bundle) {
+    const oddsCard = document.getElementById("match-odds-card");
+    const oddsGrid = document.getElementById("match-odds-grid");
+    const odds = bundle.match_odds || [];
+
+    if (odds.length > 0 && bundle.mode === "regular_season") {
+      oddsCard.hidden = false;
+      document.getElementById("match-odds-title").textContent = `${bundle.season} Upcoming Match Odds (${odds.length} Fixtures)`;
+      oddsGrid.innerHTML = odds
+        .map((m) => {
+          const hp = (m.Prob_Home * 100).toFixed(1);
+          const dp = (m.Prob_Draw * 100).toFixed(1);
+          const ap = (m.Prob_Away * 100).toFixed(1);
+          return `
+            <div class="match-card">
+              <div class="match-card-meta">
+                <span>Matchweek ${esc(m.matchday ?? "—")} · ${fmtHumanDate(m.game_date)}</span>
+                <span>Expected Goals</span>
+              </div>
+              <div class="match-teams-row">
+                <div class="match-side"><img src="${esc(logoFor(m.Home))}" alt="" /><span>${esc(m.Home)}</span></div>
+                <div class="match-xg-badge">${fmtNum(m.E_GH, 2)} – ${fmtNum(m.E_GA, 2)}</div>
+                <div class="match-side away"><span>${esc(m.Away)}</span><img src="${esc(logoFor(m.Away))}" alt="" /></div>
+              </div>
+              <div class="prob-bar-3way" aria-label="Home ${hp}%, Draw ${dp}%, Away ${ap}%">
+                <div class="prob-seg-home" style="width:${hp}%"></div>
+                <div class="prob-seg-draw" style="width:${dp}%"></div>
+                <div class="prob-seg-away" style="width:${ap}%"></div>
+              </div>
+              <div class="match-odds-nums">
+                <span>H: <strong>${hp}%</strong> (${esc(m.ML_Home)})</span>
+                <span>D: <strong>${dp}%</strong> (${esc(m.ML_Draw)})</span>
+                <span>A: <strong>${ap}%</strong> (${esc(m.ML_Away)})</span>
+              </div>
+            </div>`;
+        })
+        .join("");
+    } else {
+      oddsCard.hidden = true;
+    }
+
+    const sosCard = document.getElementById("sos-card");
+    const sosBody = document.getElementById("sos-tbody");
+    const sos = bundle.sos || [];
+    if (sos.length > 0) {
+      sosCard.hidden = false;
+      sosBody.innerHTML = sos
+        .map(
+          (s) => `
+          <tr>
+            <td class="col-left"><div class="club-cell"><img class="club-logo" src="${esc(logoFor(s.Team))}" alt="" loading="lazy" /><span>${esc(s.Team)}</span></div></td>
+            <td class="mono">${s.games_played ?? "—"}</td>
+            <td class="mono">${s.games_remaining ?? "—"}</td>
+            <td class="mono">${fmtNum(s.avg_played, 2)}</td>
+            <td class="mono">#${s.rank_played ?? "—"}</td>
+            <td class="mono" style="font-weight:700">${fmtNum(s.avg_unplayed_all, 2)}</td>
+            <td class="mono">#${s.rank_unplayed_all ?? "—"}</td>
+            <td class="mono">${fmtNum(s.avg_unplayed_next5, 2)}</td>
+          </tr>`
+        )
+        .join("");
+    } else {
+      sosCard.hidden = true;
+    }
+  }
+
+  /* ---------- View 2: Interactive SVG Elo Landscape ---------- */
+
+  function renderLandscape() {
+    const bundle = currentBundle();
+    const teams = bundle.teams || [];
+    if (!teams.length) return;
+
+    const svg = document.getElementById("landscape-svg");
+    const W = 960, H = 560;
+    const pad = { top: 34, right: 44, bottom: 54, left: 66 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const defs = teams.map((t) => t.def_disp);
+    const offs = teams.map((t) => t.off_disp);
+    const minX = Math.floor(Math.min(...defs, 96) - 1.2);
+    const maxX = Math.ceil(Math.max(...defs, 104) + 1.2);
+    const minY = Math.floor(Math.min(...offs, 94) - 1.2);
+    const maxY = Math.ceil(Math.max(...offs, 106) + 1.2);
+
+    const sx = (v) => pad.left + ((v - minX) / (maxX - minX)) * plotW;
+    const sy = (v) => pad.top + (1 - (v - minY) / (maxY - minY)) * plotH;
+
+    const avgX = 100.0, avgY = 100.0;
+    const cxAvg = sx(avgX), cyAvg = sy(avgY);
+
+    let html = "";
+
+    // Subtle quadrant backgrounds
+    html += `<rect x="${cxAvg}" y="${pad.top}" width="${pad.left + plotW - cxAvg}" height="${cyAvg - pad.top}" fill="#EDF7F4" />`;
+    html += `<rect x="${pad.left}" y="${cyAvg}" width="${cxAvg - pad.left}" height="${pad.top + plotH - cyAvg}" fill="#FDF2F2" />`;
+
+    // Gridlines
+    for (let x = Math.ceil(minX); x <= Math.floor(maxX); x += 2) {
+      const px = sx(x);
+      html += `<line x1="${px}" y1="${pad.top}" x2="${px}" y2="${pad.top + plotH}" stroke="#ECE9E0" stroke-width="1" />`;
+      html += `<text x="${px}" y="${pad.top + plotH + 20}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#656F7A">${x}</text>`;
+    }
+    for (let y = Math.ceil(minY); y <= Math.floor(maxY); y += 2) {
+      const py = sy(y);
+      html += `<line x1="${pad.left}" y1="${py}" x2="${pad.left + plotW}" y2="${py}" stroke="#ECE9E0" stroke-width="1" />`;
+      html += `<text x="${pad.left - 12}" y="${py + 4}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" fill="#656F7A">${y}</text>`;
+    }
+
+    // Plot border & dashed mean axes
+    html += `<rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="none" stroke="#D5D0C5" stroke-width="1" />`;
+    html += `<line x1="${cxAvg}" y1="${pad.top}" x2="${cxAvg}" y2="${pad.top + plotH}" stroke="#8C959F" stroke-width="1.3" stroke-dasharray="5,5" />`;
+    html += `<line x1="${pad.left}" y1="${cyAvg}" x2="${pad.left + plotW}" y2="${cyAvg}" stroke="#8C959F" stroke-width="1.3" stroke-dasharray="5,5" />`;
+
+    // Quadrant labels
+    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + 22}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#0E6B5E">ELITE (STRONG OFF + DEF)</text>`;
+    html += `<text x="${pad.left + 12}" y="${pad.top + 22}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">HIGH-OCTANE ATTACK</text>`;
+    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + plotH - 12}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">LOCKDOWN DEFENSE</text>`;
+    html += `<text x="${pad.left + 12}" y="${pad.top + plotH - 12}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#B42318">REBUILDING</text>`;
+
+    // Axis titles
+    html += `<text x="${pad.left + plotW / 2}" y="${H - 12}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650">Defensive Elo (Higher = Better Defense)</text>`;
+    html += `<text x="18" y="${pad.top + plotH / 2}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650" transform="rotate(-90 18 ${pad.top + plotH / 2})">Offensive Elo (Higher = Better Attack)</text>`;
+
+    // Club nodes with smart label offsets to prevent overlap
+    const placed = [];
+    const sorted = [...teams].sort((a, b) => b.ovr_disp - a.ovr_disp);
+    const shortName = (n) =>
+      n.replace(" FC", "").replace("NJ/NY ", "").replace("North Carolina ", "NC ").replace("Kansas City ", "KC ").replace("San Diego ", "SD ");
+
+    for (const t of sorted) {
+      const cx = sx(t.def_disp);
+      const cy = sy(t.off_disp);
+      let dy = -20;
+      for (const p of placed) {
+        if (Math.abs(p.x - cx) < 76 && Math.abs(p.y - (cy + dy)) < 16) {
+          dy = 26;
+        }
+      }
+      placed.push({ x: cx, y: cy + dy });
+
+      html += `
+        <g class="landscape-node" data-club="${esc(t.team)}" style="cursor:pointer">
+          <circle cx="${cx}" cy="${cy}" r="16" fill="#FFFFFF" stroke="#C5C0B4" stroke-width="1.4" />
+          <image href="${esc(t.logo)}" x="${cx - 12}" y="${cy - 12}" width="24" height="24" />
+          <text x="${cx}" y="${cy + dy}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" font-weight="600" fill="#14171A" stroke="#FFFFFF" stroke-width="3" paint-order="stroke">${esc(shortName(t.team))}</text>
+        </g>`;
+    }
+
+    svg.innerHTML = html;
+
+    const tt = document.getElementById("landscape-tooltip");
+    const hasDepth = bundle.depth_charts && Object.keys(bundle.depth_charts).length > 0;
+
+    svg.querySelectorAll(".landscape-node").forEach((node) => {
+      const clubName = node.dataset.club;
+      const t = teams.find((x) => x.team === clubName);
+      node.addEventListener("mouseenter", () => {
+        tt.innerHTML = `
+          <div class="tt-title">#${t.rank} ${esc(t.team)}</div>
+          <div class="tt-grid">
+            <span class="tt-k">Overall Elo</span><span class="tt-v">${fmtNum(t.ovr_disp, 1)}</span>
+            <span class="tt-k">Offensive</span><span class="tt-v">${fmtNum(t.off_disp, 1)}</span>
+            <span class="tt-k">Defensive</span><span class="tt-v">${fmtNum(t.def_disp, 1)}</span>
+            ${
+              bundle.mode === "preseason"
+                ? `<span class="tt-k">Ret. Minutes</span><span class="tt-v">${fmtPct(t.continuity_pct, 0)}</span>
+                   <span class="tt-k">Roster Adj</span><span class="tt-v">${fmtNum(t.roster_adj, 1, true)}</span>`
+                : `<span class="tt-k">Exp. Points</span><span class="tt-v">${fmtNum(t.points, 1)}</span>
+                   <span class="tt-k">Title Odds</span><span class="tt-v">${fmtPct(t.champion, 1)}</span>`
+            }
+          </div>`;
+        tt.classList.add("visible");
+      });
+      node.addEventListener("mousemove", (e) => {
+        tt.style.left = `${Math.min(window.innerWidth - 220, e.clientX + 14)}px`;
+        tt.style.top = `${Math.max(10, e.clientY - 24)}px`;
+      });
+      node.addEventListener("mouseleave", () => tt.classList.remove("visible"));
+      if (hasDepth) {
+        node.addEventListener("click", () => {
+          tt.classList.remove("visible");
+          openClubDrawer(clubName);
+        });
+      }
+    });
+  }
+
+  /* ---------- View 3: Live Dixon-Coles Matchup Simulator ---------- */
+
+  function populateSimulatorDropdowns() {
+    const teams = [...(currentBundle().teams || [])].sort((a, b) => a.team.localeCompare(b.team));
+    const selA = document.getElementById("sim-team-a");
+    const selB = document.getElementById("sim-team-b");
+    const prevA = selA.value;
+    const prevB = selB.value;
+
+    const opts = teams.map((t) => `<option value="${esc(t.team)}">${esc(t.team)} (${fmtNum(t.ovr_disp, 1)})</option>`).join("");
+    selA.innerHTML = opts;
+    selB.innerHTML = opts;
+
+    const ranked = [...teams].sort((a, b) => b.b_Elo - a.b_Elo);
+    selA.value = teams.some((t) => t.team === prevA) ? prevA : ranked[0]?.team || "";
+    selB.value = teams.some((t) => t.team === prevB) ? prevB : ranked[1]?.team || "";
+    renderSimulatorOutput();
+  }
+
+  function renderSimulatorOutput() {
+    const teams = currentBundle().teams || [];
+    const nameA = document.getElementById("sim-team-a").value;
+    const nameB = document.getElementById("sim-team-b").value;
+    const venue = document.getElementById("sim-venue").value;
+    const format = document.getElementById("sim-format").value;
+
+    const teamA = teams.find((t) => t.team === nameA);
+    const teamB = teams.find((t) => t.team === nameB);
+    if (!teamA || !teamB) return;
+
+    const res = evaluateMatch(teamA, teamB, venue, state.data.model_params);
+    const pA = (res.pA90 * 100).toFixed(1);
+    const pD = (res.pD90 * 100).toFixed(1);
+    const pB = (res.pB90 * 100).toFixed(1);
+
+    // Build 5x5 exact scoreline grid (0..4 x 0..4) & find Top 3
+    const cells = [];
+    for (let i = 0; i <= 4; i++) {
+      for (let j = 0; j <= 4; j++) {
+        cells.push({ i, j, prob: res.mat90[i][j] });
+      }
+    }
+    const top3Thresh = [...cells].sort((a, b) => b.prob - a.prob)[2].prob;
+    const maxP = Math.max(...cells.map((c) => c.prob));
+
+    let hmHtml = `<div class="hm-axis"></div>`;
+    for (let j = 0; j <= 4; j++) hmHtml += `<div class="hm-axis">${j}</div>`;
+
+    for (let i = 4; i >= 0; i--) {
+      hmHtml += `<div class="hm-axis">${i}</div>`;
+      for (let j = 0; j <= 4; j++) {
+        const p = res.mat90[i][j];
+        const isTop3 = p >= top3Thresh - 1e-9;
+        const t = maxP > 0 ? p / maxP : 0;
+        const bg = t < 0.5 ? lerpColor("#FAF9F6", "#F7C97E", t * 2) : lerpColor("#F7C97E", "#B42318", (t - 0.5) * 2);
+        const fg = t > 0.68 ? "#FFFFFF" : "#14171A";
+        const tag = i === j && format === "knockout" ? " ET" : "";
+        hmHtml += `
+          <div class="hm-cell ${isTop3 ? "top3" : ""}" style="background:${bg};color:${fg}">
+            <div class="hm-score">${i}–${j}${tag}</div>
+            <div class="hm-prob">${(p * 100).toFixed(1)}%</div>
+          </div>`;
+      }
+    }
+
+    const venueTag =
+      venue === "home_a" ? `${teamA.team} Home (+15 / -15)` : venue === "home_b" ? `${teamB.team} Home (-15 / +15)` : "Neutral Site (0 / 0)";
+
+    const knockoutHtml =
+      format === "knockout"
+        ? `
+        <div class="knockout-panel">
+          <div class="knockout-title">Playoff Advancement Odds (90m + 30m ET + PKs)</div>
+          <div class="adv-grid">
+            <div class="adv-box">
+              <div class="adv-team">${esc(teamA.team)}</div>
+              <div class="adv-num"><strong>${fmtPct(res.pAdvA, 1)}</strong><span>${probToAmerican(res.pAdvA)}</span></div>
+            </div>
+            <div class="adv-box">
+              <div class="adv-team">${esc(teamB.team)}</div>
+              <div class="adv-num"><strong>${fmtPct(res.pAdvB, 1)}</strong><span>${probToAmerican(res.pAdvB)}</span></div>
+            </div>
+          </div>
+          <div class="et-pk-row">
+            <span>Club A in ET: <strong>${fmtPct(res.pWinET_A, 1)}</strong></span>
+            <span>Penalties: <strong>${fmtPct(res.pPK, 1)}</strong></span>
+            <span>Club B in ET: <strong>${fmtPct(res.pWinET_B, 1)}</strong></span>
+          </div>
+        </div>`
+        : "";
+
+    document.getElementById("sim-body").innerHTML = `
+      <div>
+        <div class="sim-matchup-banner">
+          <div class="sim-club-box">
+            <img src="${esc(teamA.logo)}" alt="" />
+            <div class="sim-club-name">${esc(teamA.team)}</div>
+            <div class="sim-club-elo">Off ${fmtNum(teamA.off_disp, 1)} · Def ${fmtNum(teamA.def_disp, 1)}</div>
+          </div>
+          <div class="sim-xg-center">
+            <div class="sim-xg-score">${fmtNum(res.eGa, 2)} – ${fmtNum(res.eGb, 2)}</div>
+            <div class="sim-xg-sub">Expected Goals · ${esc(venueTag)}</div>
+          </div>
+          <div class="sim-club-box">
+            <img src="${esc(teamB.logo)}" alt="" />
+            <div class="sim-club-name">${esc(teamB.team)}</div>
+            <div class="sim-club-elo">Off ${fmtNum(teamB.off_disp, 1)} · Def ${fmtNum(teamB.def_disp, 1)}</div>
+          </div>
+        </div>
+
+        <div class="prob-bar-3way" style="height:12px;margin-bottom:14px;">
+          <div class="prob-seg-home" style="width:${pA}%"></div>
+          <div class="prob-seg-draw" style="width:${pD}%"></div>
+          <div class="prob-seg-away" style="width:${pB}%"></div>
+        </div>
+
+        <div class="sim-outcome-cards">
+          <div class="outcome-box home-accent">
+            <div class="outcome-lbl">${esc(teamA.team)} (90m)</div>
+            <div class="outcome-pct">${pA}%</div>
+            <div class="outcome-ml">ML ${probToAmerican(res.pA90)}</div>
+          </div>
+          <div class="outcome-box draw-accent">
+            <div class="outcome-lbl">${format === "knockout" ? "Draw (To ET)" : "Draw"}</div>
+            <div class="outcome-pct">${pD}%</div>
+            <div class="outcome-ml">ML ${probToAmerican(res.pD90)}</div>
+          </div>
+          <div class="outcome-box away-accent">
+            <div class="outcome-lbl">${esc(teamB.team)} (90m)</div>
+            <div class="outcome-pct">${pB}%</div>
+            <div class="outcome-ml">ML ${probToAmerican(res.pB90)}</div>
+          </div>
+        </div>
+
+        ${knockoutHtml}
+      </div>
+
+      <div>
+        <div class="heatmap-heading">
+          <span>Exact 90-Minute Scoreline Probabilities</span>
+          <span>Top 3 outlined</span>
+        </div>
+        <div class="heatmap-grid">${hmHtml}</div>
+        <div class="hm-axis-title">Rows: ${esc(teamA.team)} Goals · Columns: ${esc(teamB.team)} Goals</div>
+      </div>
+    `;
+  }
+
+  /* ---------- View 4: Offseason Moves Tracker ---------- */
+
+  function moveBadge(mtype) {
+    const map = {
+      NWSL_TRANSFER: ["NWSL Transfer", "badge-transfer"],
+      INTL_TRANSFER: ["Intl Signing", "badge-intl"],
+      COLLEGE:       ["College / U-18", "badge-college"],
+      SEI_RETURN:    ["SEI Return", "badge-sei-ret"],
+      LOAN_IN:       ["Loan Return", "badge-loan-in"],
+      DEPARTURE:     ["Departure", "badge-departure"],
+      SEI_OUT:       ["SEI Out", "badge-sei-out"],
+      LOAN_OUT:      ["Loan Out", "badge-loan-out"],
+      ROLE_OVERRIDE: ["Role Override", "badge-pos"],
+    };
+    const [lbl, cls] = map[mtype] || [mtype, "badge-pos"];
+    return `<span class="badge ${cls}">${esc(lbl)}</span>`;
+  }
+
+  function initMovesFilters() {
+    const moves = primaryMovesBundle().moves || [];
+    document.getElementById("moves-count-badge").textContent = moves.length;
+
+    const clubSet = new Set();
+    (primaryMovesBundle().teams || []).forEach((t) => clubSet.add(t.team));
+    const clubSel = document.getElementById("moves-club-filter");
+    clubSel.innerHTML = `<option value="ALL">All 16 Clubs</option>` +
+      [...clubSet].sort().map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+
+    const types = [
+      ["ALL", "All"],
+      ["NWSL_TRANSFER", "Transfers"],
+      ["INTL_TRANSFER", "International"],
+      ["COLLEGE", "College"],
+      ["SEI_RETURN", "SEI Return"],
+      ["SEI_OUT", "SEI Out"],
+      ["LOAN", "Loans"],
+      ["DEPARTURE", "Departures"],
+    ];
+    const pillWrap = document.getElementById("moves-type-pills");
+    pillWrap.innerHTML = types
+      .map(([k, lbl]) => `<button type="button" class="filter-pill ${state.movesFilter.type === k ? "active" : ""}" data-type="${k}">${lbl}</button>`)
+      .join("");
+
+    pillWrap.querySelectorAll(".filter-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.movesFilter.type = btn.dataset.type;
+        pillWrap.querySelectorAll(".filter-pill").forEach((b) => b.classList.toggle("active", b === btn));
+        renderMovesTable();
+      });
+    });
+  }
+
+  function renderMovesTable() {
+    const moves = primaryMovesBundle().moves || [];
+    const { q, club, type } = state.movesFilter;
+
+    const filtered = moves.filter((m) => {
+      if (club !== "ALL" && m.from_team !== club && m.to_team !== club) return false;
+      if (type === "LOAN") {
+        if (m.move_type !== "LOAN_IN" && m.move_type !== "LOAN_OUT") return false;
+      } else if (type !== "ALL" && m.move_type !== type) {
+        return false;
+      }
+      if (q) {
+        const hay = `${m.player_name || ""} ${m.from_team || ""} ${m.to_team || ""} ${m.notes || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    document.getElementById("moves-shown-count").textContent = `Showing ${filtered.length} of ${moves.length} moves`;
+
+    const tbody = document.getElementById("moves-tbody");
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="col-left" style="padding:24px;color:var(--ink-muted);">No tracked moves match the current filters.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map((m) => {
+        const g96 = m.asa_rating_g96;
+        const gCls = g96 > 0.01 ? "delta-pos" : g96 < -0.01 ? "delta-neg" : "delta-flat";
+        return `
+          <tr>
+            <td class="col-left" style="font-weight:600">${esc(m.player_name)}</td>
+            <td class="col-left">${moveBadge(m.move_type)}</td>
+            <td class="col-left">${esc(m.from_team || "—")}</td>
+            <td class="col-left">${esc(m.to_team || "—")}</td>
+            <td><span class="badge badge-pos">${esc(m.position || m.asa_pos || "—")}</span></td>
+            <td class="mono">${m.asa_last_min != null ? fmtInt(m.asa_last_min) : "—"}</td>
+            <td class="mono ${gCls}">${g96 != null ? fmtNum(g96, 3, true) : "—"}</td>
+            <td class="col-left notes-cell">${esc(m.notes || "")}</td>
+          </tr>`;
+      })
+      .join("");
+  }
+
+  /* ---------- View 5: Methodology & Backtest ---------- */
+
+  function renderMethodology() {
+    const bt = state.data.backtest_summary;
+    const mp = state.data.model_params;
+
+    document.getElementById("cv-stat-grid").innerHTML = `
+      <div class="cv-stat">
+        <div class="cv-stat-k">Validation Scope</div>
+        <div class="cv-stat-v">${bt.n_matches} matches</div>
+        <div class="cv-stat-s">${esc(bt.seasons)} · Beats baseline in ${esc(bt.folds_beaten)}</div>
+      </div>
+      <div class="cv-stat">
+        <div class="cv-stat-k">Scoreline NLL &amp; RPS</div>
+        <div class="cv-stat-v">${bt.upgraded_nll.toFixed(4)} / ${bt.upgraded_rps.toFixed(4)}</div>
+        <div class="cv-stat-s">Improved from ${bt.baseline_nll.toFixed(4)} / ${bt.baseline_rps.toFixed(4)} baseline</div>
+      </div>
+      <div class="cv-stat">
+        <div class="cv-stat-k">Draw Rate Calibration</div>
+        <div class="cv-stat-v">${fmtPct(bt.model_draw_pct, 1)} vs ${fmtPct(bt.actual_draw_pct, 1)}</div>
+        <div class="cv-stat-s">Dixon-Coles (&rho; = +${mp.dc_rho.toFixed(2)}) matches NWSL draws</div>
+      </div>
+      <div class="cv-stat">
+        <div class="cv-stat-k">Home / Away Scoring</div>
+        <div class="cv-stat-v">${bt.model_home_g.toFixed(2)} / ${bt.model_away_g.toFixed(2)}</div>
+        <div class="cv-stat-s">Actual 2022–2026: ${bt.actual_home_g.toFixed(2)} Home / ${bt.actual_away_g.toFixed(2)} Away</div>
+      </div>
+    `;
+
+    const paramRows = [
+      ["home_field", `${mp.home_field.toFixed(1)} (sym.)`, "Symmetric +15 Home / -15 Away Elo adjustment"],
+      ["avg_goals", `${mp.avg_goals.toFixed(2)}`, "Baseline NWSL expected goals per club per match"],
+      ["k_factor_xg / k_real", `${mp.k_factor_xg} / ${mp.k_factor_real}`, "Separate update speeds for xG vs. actual goals"],
+      ["xg_weight / real_weight", `${(mp.xg_weight * 100).toFixed(0)}% / ${(mp.real_weight * 100).toFixed(0)}%`, "Blended rating composition"],
+      ["resid_cap", `±${mp.resid_cap.toFixed(1)} goals`, "Winsorizes extreme blowout residuals"],
+      ["dc_rho", `+${mp.dc_rho.toFixed(2)}`, "Dixon-Coles low-score correlation parameter"],
+      ["season_reversion", `${(mp.season_reversion * 100).toFixed(0)}% base`, "Scaled dynamically by club returning minutes"],
+      ["elo_per_squad_O / D", `${mp.elo_per_squad_O.toFixed(1)} / ${mp.elo_per_squad_D.toFixed(1)}`, "Offseason depth-chart g+ to Elo conversion"],
+    ];
+
+    document.getElementById("params-tbody").innerHTML = paramRows
+      .map(
+        ([k, v, desc]) => `
+        <tr>
+          <td class="col-left mono" style="font-weight:600;font-size:0.8rem">${esc(k)}</td>
+          <td class="mono" style="font-weight:600">${esc(v)}</td>
+          <td class="col-left" style="white-space:normal;font-size:0.82rem;color:var(--ink-secondary)">${esc(desc)}</td>
+        </tr>`
+      )
+      .join("");
+  }
+
+  /* ---------- Club Depth Chart Slide-Over Drawer ---------- */
+
+  function openClubDrawer(clubName) {
+    const bundle = currentBundle();
+    const club = (bundle.teams || []).find((t) => t.team === clubName);
+    if (!club) return;
+
+    state.drawerClub = clubName;
+    state.drawerPosGroup = "ALL";
+
+    document.getElementById("drawer-logo").src = club.logo;
+    document.getElementById("drawer-club-name").textContent = club.team;
+    document.getElementById("drawer-club-sub").textContent =
+      `#${club.rank} Projected · Overall ${fmtNum(club.ovr_disp, 1)} (Off ${fmtNum(club.off_disp, 1)} / Def ${fmtNum(club.def_disp, 1)})`;
+
+    renderDrawerBody(bundle, club);
+
+    document.getElementById("drawer-backdrop").classList.add("open");
+    document.getElementById("club-drawer").classList.add("open");
+    document.getElementById("club-drawer").setAttribute("aria-hidden", "false");
+  }
+
+  function closeDrawer() {
+    document.getElementById("drawer-backdrop").classList.remove("open");
+    document.getElementById("club-drawer").classList.remove("open");
+    document.getElementById("club-drawer").setAttribute("aria-hidden", "true");
+    state.drawerClub = null;
+  }
+
+  function renderDrawerBody(bundle, club) {
+    const dc = (bundle.depth_charts && bundle.depth_charts[club.team]) || [];
+    const clubMoves = (bundle.moves || []).filter(
+      (m) => m.from_team === club.team || m.to_team === club.team
+    );
+
+    const groups = ["ALL", "GK", "CB", "FB", "MID", "FWD"];
+    const filteredDc = state.drawerPosGroup === "ALL" ? dc : dc.filter((p) => p.pos_group === state.drawerPosGroup);
+
+    const adjCls = (club.roster_adj ?? 0) > 0.05 ? "delta-pos" : (club.roster_adj ?? 0) < -0.05 ? "delta-neg" : "delta-flat";
+
+    const kpisHtml = `
+      <div class="drawer-kpis">
+        <div class="drawer-kpi"><div class="drawer-kpi-k">End 2026</div><div class="drawer-kpi-v">${fmtNum(club.end_disp, 1)}</div></div>
+        <div class="drawer-kpi"><div class="drawer-kpi-k">Ret. Minutes</div><div class="drawer-kpi-v">${fmtPct(club.continuity_pct, 0)}</div></div>
+        <div class="drawer-kpi"><div class="drawer-kpi-k">Reversion</div><div class="drawer-kpi-v">${fmtPct(club.reversion_rate, 0)}</div></div>
+        <div class="drawer-kpi"><div class="drawer-kpi-k">Roster Adj</div><div class="drawer-kpi-v ${adjCls}">${fmtNum(club.roster_adj, 1, true)}</div></div>
+      </div>`;
+
+    const pillsHtml = `<div class="pos-pills">${groups
+      .map((g) => `<button type="button" class="filter-pill ${state.drawerPosGroup === g ? "active" : ""}" data-pg="${g}">${g}</button>`)
+      .join("")}</div>`;
+
+    const dcRows = filteredDc
+      .map((p) => {
+        const gCls = p.rating_g96 > 0.01 ? "delta-pos" : p.rating_g96 < -0.01 ? "delta-neg" : "delta-flat";
+        const statusBadge =
+          p.rating_source === "Replacement"
+            ? `<span class="badge badge-sei-out">Repl.</span>`
+            : p.is_returning
+            ? `<span class="badge badge-pos">Ret.</span>`
+            : `<span class="badge badge-transfer">New</span>`;
+        return `
+          <tr>
+            <td class="col-left" style="font-weight:600">${esc(p.player_name)}</td>
+            <td><span class="badge badge-pos">${esc(p.position)}</span></td>
+            <td>${statusBadge}</td>
+            <td class="mono">${fmtInt(p.prior_team_min)}</td>
+            <td class="mono" style="font-weight:700">${fmtInt(p.proj_min)}</td>
+            <td class="mono ${gCls}">${fmtNum(p.rating_g96, 3, true)}</td>
+          </tr>`;
+      })
+      .join("");
+
+    const movesHtml = clubMoves.length
+      ? `<div class="drawer-moves-list">${clubMoves
+          .map(
+            (m) => `
+          <div class="drawer-move-item">
+            <div class="drawer-move-top">
+              <span>${esc(m.player_name)} <span class="badge badge-pos">${esc(m.position || m.asa_pos || "")}</span></span>
+              ${moveBadge(m.move_type)}
+            </div>
+            <div class="drawer-move-note">
+              ${m.from_team && m.to_team ? `${esc(m.from_team)} &rarr; ${esc(m.to_team)} · ` : ""}
+              ${esc(m.notes || "")}
+            </div>
+          </div>`
+          )
+          .join("")}</div>`
+      : `<p style="font-size:0.84rem;color:var(--ink-muted)">No official 2026–27 roster moves recorded yet for ${esc(club.team)}.</p>`;
+
+    const body = document.getElementById("drawer-body");
+    body.innerHTML = `
+      ${kpisHtml}
+      <div class="drawer-section-title">
+        <span>Projected ${bundle.season} Depth Chart (29,700 Min Budget)</span>
+        <span>${filteredDc.length} players</span>
+      </div>
+      ${pillsHtml}
+      <div class="table-scroll" style="border:1px solid var(--border);border-radius:var(--radius-sm);">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="col-left">Player</th>
+              <th>Pos</th>
+              <th>Status</th>
+              <th>2026 Min</th>
+              <th>Proj Min</th>
+              <th>g+/96</th>
+            </tr>
+          </thead>
+          <tbody>${dcRows}</tbody>
+        </table>
+      </div>
+      <div class="drawer-section-title">
+        <span>Tracked Offseason Moves</span>
+        <span>${clubMoves.length} total</span>
+      </div>
+      ${movesHtml}
+    `;
+
+    body.querySelectorAll(".pos-pills .filter-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.drawerPosGroup = btn.dataset.pg;
+        renderDrawerBody(bundle, club);
+      });
+    });
+  }
+
+  /* ---------- Bootstrap ---------- */
+
+  function renderAllActive() {
+    const bundle = currentBundle();
+    renderSummaryStrip(bundle);
+    renderRankingsTable(bundle);
+    renderMatchOddsAndSOS(bundle);
+    populateSimulatorDropdowns();
+    if (state.activeView === "landscape") renderLandscape();
+  }
+
+  async function init() {
+    try {
+      if (window.__EMBEDDED_MODEL_DATA__) {
+        state.data = window.__EMBEDDED_MODEL_DATA__;
+      } else {
+        const resp = await fetch("data/model_data.json", { cache: "no-store" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        state.data = await resp.json();
+      }
+
+      bindGlobalEvents();
+      updateSeasonButtons();
+      initMovesFilters();
+      renderMovesTable();
+      renderMethodology();
+      renderAllActive();
+
+      document.getElementById("footer-updated").textContent =
+        `Model build: ${state.data.generated_utc.replace("T", " ").replace("Z", " UTC")}`;
+    } catch (err) {
+      document.getElementById("as-of-meta").textContent = `Error loading model data: ${err.message}`;
+    }
+  }
+
+  init();
+})();

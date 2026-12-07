@@ -1,0 +1,12 @@
+# Model scratch & local caches
+model/cache/
+outputs_latest/
+outputs_*/
+test_*/
+*.rds
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+__pycache__/
+*.pyc

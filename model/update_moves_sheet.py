@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""
+Safe, idempotent updater for 2027_offseason_moves.xlsx (used by Antigravity Automations).
+Preserves the Guide tab, header styles, column widths, dropdown validations, and any
+manual Google Sheets edits (role, min_override, notes).
+
+Usage:
+  python3 update_moves_sheet.py --xlsx 2027_offseason_moves.xlsx --json scraped_moves.json [--asa asa_player_lookup.csv]
+"""
+import argparse
+import csv
+import json
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+try:
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.worksheet.datavalidation import DataValidation
+except ImportError:
+    sys.stderr.write("ERROR: openpyxl not installed. Run: pip install --quiet openpyxl\n")
+    sys.exit(2)
+
+VALID_CLUBS = {
+    "Angel City FC", "Bay FC", "Boston Legacy FC", "Chicago Stars FC",
+    "Denver Summit FC", "Houston Dash", "Kansas City Current", "NJ/NY Gotham FC",
+    "North Carolina Courage", "Orlando Pride", "Portland Thorns FC",
+    "Racing Louisville FC", "San Diego Wave FC", "Seattle Reign FC",
+    "Utah Royals FC", "Washington Spirit",
+}
+
+CLUB_ALIASES = {
+    "angel city": "Angel City FC",
+    "bay": "Bay FC",
+    "boston": "Boston Legacy FC",
+    "boston legacy": "Boston Legacy FC",
+    "chicago": "Chicago Stars FC",
+    "chicago stars": "Chicago Stars FC",
+    "chicago red stars": "Chicago Stars FC",
+    "denver": "Denver Summit FC",
+    "denver summit": "Denver Summit FC",
+    "houston": "Houston Dash",
+    "kc current": "Kansas City Current",
+    "kansas city": "Kansas City Current",
+    "current": "Kansas City Current",
+    "gotham": "NJ/NY Gotham FC",
+    "gotham fc": "NJ/NY Gotham FC",
+    "nj/ny gotham": "NJ/NY Gotham FC",
+    "north carolina": "North Carolina Courage",
+    "nc courage": "North Carolina Courage",
+    "orlando": "Orlando Pride",
+    "portland": "Portland Thorns FC",
+    "portland thorns": "Portland Thorns FC",
+    "louisville": "Racing Louisville FC",
+    "racing louisville": "Racing Louisville FC",
+    "san diego": "San Diego Wave FC",
+    "san diego wave": "San Diego Wave FC",
+    "sd wave": "San Diego Wave FC",
+    "seattle": "Seattle Reign FC",
+    "seattle reign": "Seattle Reign FC",
+    "reign": "Seattle Reign FC",
+    "ol reign": "Seattle Reign FC",
+    "utah": "Utah Royals FC",
+    "utah royals": "Utah Royals FC",
+    "royals": "Utah Royals FC",
+    "washington": "Washington Spirit",
+}
+
+VALID_MOVE_TYPES = [
+    "NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "DEPARTURE",
+    "SEI_RETURN", "SEI_OUT", "LOAN_IN", "LOAN_OUT", "ROLE_OVERRIDE",
+]
+MOVE_SORT_ORDER = {
+    "NWSL_TRANSFER": 0, "INTL_TRANSFER": 1, "COLLEGE": 2,
+    "SEI_RETURN": 3, "LOAN_IN": 4, "ROLE_OVERRIDE": 5,
+    "LOAN_OUT": 6, "SEI_OUT": 7, "DEPARTURE": 8,
+}
+VALID_POSITIONS = ["GK", "CB", "FB", "DM", "CM", "AM", "W", "ST"]
+POS_MAP = {
+    "GK": "GK", "GOALKEEPER": "GK",
+    "CB": "CB", "CENTER BACK": "CB", "CENTRE BACK": "CB", "DF": "CB", "DEFENDER": "CB",
+    "FB": "FB", "LB": "FB", "RB": "FB", "WB": "FB", "LWB": "FB", "RWB": "FB",
+    "FULLBACK": "FB", "OUTSIDE BACK": "FB",
+    "DM": "DM", "CDM": "DM", "DEFENSIVE MIDFIELDER": "DM",
+    "CM": "CM", "MF": "CM", "MID": "CM", "MIDFIELDER": "CM",
+    "AM": "AM", "CAM": "AM", "ATTACKING MIDFIELDER": "AM",
+    "W": "W", "LW": "W", "RW": "W", "WINGER": "W",
+    "ST": "ST", "FW": "ST", "FWD": "ST", "CF": "ST", "FORWARD": "ST", "STRIKER": "ST",
+}
+VALID_ROLES = ["Starter", "Rotation", "Split", "Backup", "SEI"]
+
+EXPECTED_COLS = [
+    "player_name", "move_type", "from_team", "to_team", "position",
+    "soccerdonna_mv_eur", "transfer_fee_usd", "age", "nt_caps",
+    "league_tier", "rookie_tier", "role", "min_override", "notes",
+]
+COL_WIDTHS = [22, 16, 24, 24, 10, 18, 17, 7, 9, 12, 12, 12, 14, 48]
+
+
+def norm_key(name: str) -> str:
+    s = unicodedata.normalize("NFKD", str(name or "").strip().lower())
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"[^a-z0-9 ]+", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def clean_str(val):
+    if val is None:
+        return None
+    s = str(val).strip()
+    return None if (not s or s.lower() in {"na", "nan", "null", "none"}) else s
+
+
+def clean_num(val, as_int=False):
+    if val is None or val == "":
+        return None
+    try:
+        num = float(val)
+        return int(round(num)) if as_int else num
+    except (ValueError, TypeError):
+        return None
+
+
+def clean_club(val):
+    s = clean_str(val)
+    if not s:
+        return None
+    if s in VALID_CLUBS:
+        return s
+    mapped = CLUB_ALIASES.get(s.lower())
+    if mapped:
+        return mapped
+    for c in VALID_CLUBS:
+        if c.lower() == s.lower():
+            return c
+    return None
+
+
+def clean_pos(val):
+    s = clean_str(val)
+    if not s:
+        return None
+    return POS_MAP.get(s.upper())
+
+
+def load_asa_lookup(path):
+    lkp = {}
+    if not path or not Path(path).exists():
+        return lkp
+    with open(path, newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            lkp[r["player_key"]] = r
+    return lkp
+
+
+def read_existing_workbook(path):
+    wb_ro = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    ws_m = wb_ro["Moves"]
+    ws_m.reset_dimensions()
+    m_iter = ws_m.iter_rows(values_only=True)
+    headers = [clean_str(h) for h in next(m_iter, [])]
+    col_idx = {h: i for i, h in enumerate(headers) if h}
+    rows = []
+    for raw in m_iter:
+        if not raw:
+            continue
+        idx_p = col_idx.get("player_name", 0)
+        pname = clean_str(raw[idx_p] if idx_p < len(raw) else None)
+        if not pname or pname.startswith("#"):
+            continue
+        row = {}
+        for col in EXPECTED_COLS:
+            ci = col_idx.get(col)
+            row[col] = raw[ci] if (ci is not None and ci < len(raw)) else None
+        row["player_name"] = pname
+        row["move_type"] = (clean_str(row["move_type"]) or "").upper()
+        row["from_team"] = clean_club(row["from_team"])
+        row["to_team"] = clean_club(row["to_team"])
+        row["position"] = clean_pos(row["position"])
+        row["soccerdonna_mv_eur"] = clean_num(row["soccerdonna_mv_eur"])
+        row["transfer_fee_usd"] = clean_num(row["transfer_fee_usd"])
+        row["age"] = clean_num(row["age"])
+        row["nt_caps"] = clean_num(row["nt_caps"], as_int=True)
+        row["league_tier"] = clean_num(row["league_tier"], as_int=True)
+        row["rookie_tier"] = clean_num(row["rookie_tier"], as_int=True)
+        row["role"] = clean_str(row["role"])
+        row["min_override"] = clean_num(row["min_override"])
+        row["notes"] = clean_str(row["notes"])
+        rows.append(row)
+
+    guide_rows = []
+    if "Guide" in wb_ro.sheetnames:
+        ws_g = wb_ro["Guide"]
+        ws_g.reset_dimensions()
+        for raw in ws_g.iter_rows(values_only=True):
+            if any(v is not None for v in raw):
+                guide_rows.append(list(raw))
+    wb_ro.close()
+    if len(rows) == 0:
+        raise RuntimeError(f"Safety abort: parsed 0 existing rows from {path} (expected existing moves).")
+    return rows, guide_rows
+
+
+def write_clean_workbook(out_path, rows, guide_rows):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Moves"
+
+    hdr_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
+    hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    hdr_align = Alignment(horizontal="center")
+    hdr_border = Border(bottom=Side(style="thin", color="000000"))
+
+    for c_i, col in enumerate(EXPECTED_COLS, start=1):
+        cell = ws.cell(1, c_i, col)
+        cell.fill = hdr_fill
+        cell.font = hdr_font
+        cell.alignment = hdr_align
+        cell.border = hdr_border
+        ws.column_dimensions[openpyxl.utils.get_column_letter(c_i)].width = COL_WIDTHS[c_i - 1]
+
+    for r_i, row in enumerate(rows, start=2):
+        for c_i, col in enumerate(EXPECTED_COLS, start=1):
+            ws.cell(r_i, c_i, row.get(col))
+
+    ws.freeze_panes = "A2"
+
+    dv_move = DataValidation(type="list", formula1=f'"{",".join(VALID_MOVE_TYPES)}"', allow_blank=True)
+    dv_pos = DataValidation(type="list", formula1=f'"{",".join(VALID_POSITIONS)}"', allow_blank=True)
+    dv_role = DataValidation(type="list", formula1=f'"{",".join(VALID_ROLES)}"', allow_blank=True)
+    ws.add_data_validation(dv_move)
+    ws.add_data_validation(dv_pos)
+    ws.add_data_validation(dv_role)
+    dv_move.add("B2:B400")
+    dv_pos.add("E2:E400")
+    dv_role.add("L2:L400")
+
+    ws_g = wb.create_sheet("Guide")
+    for r_i, g_row in enumerate(guide_rows, start=1):
+        for c_i, val in enumerate(g_row, start=1):
+            cell = ws_g.cell(r_i, c_i, val)
+            if r_i == 1:
+                cell.fill = hdr_fill
+                cell.font = hdr_font
+                cell.alignment = hdr_align
+                cell.border = hdr_border
+    ws_g.freeze_panes = "A2"
+    for c_i, w in enumerate([22, 34, 72], start=1):
+        ws_g.column_dimensions[openpyxl.utils.get_column_letter(c_i)].width = w
+
+    wb.save(out_path)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--xlsx", required=True)
+    ap.add_argument("--json", required=True)
+    ap.add_argument("--asa", default=None)
+    ap.add_argument("--csv", default=None)
+    args = ap.parse_args()
+
+    existing, guide_rows = read_existing_workbook(args.xlsx)
+    asa_lkp = load_asa_lookup(args.asa)
+
+    with open(args.json, encoding="utf-8") as f:
+        candidates = json.load(f)
+
+    added, upgraded, removed, skipped, rejected = [], [], [], [], []
+
+    for item in candidates:
+        act = (clean_str(item.get("action")) or "UPSERT").upper()
+        pname_raw = clean_str(item.get("player_name"))
+        if not pname_raw:
+            rejected.append("Missing player_name")
+            continue
+
+        pkey = norm_key(pname_raw)
+        asa_hit = asa_lkp.get(pkey)
+        pname = asa_hit["asa_name"] if asa_hit else pname_raw
+        f_team = clean_club(item.get("from_team"))
+        t_team = clean_club(item.get("to_team"))
+
+        if act == "REMOVE_DEPARTURE":
+            target = f_team or t_team
+            before = len(existing)
+            existing = [
+                r for r in existing
+                if not (norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE"
+                        and (target is None or r["from_team"] == target))
+            ]
+            if len(existing) < before:
+                removed.append(f"{pname} (re-signed with {target or '?'}; removed DEPARTURE)")
+            else:
+                skipped.append(f"{pname} (REMOVE_DEPARTURE: not listed as departing)")
+            continue
+
+        mtype = (clean_str(item.get("move_type")) or "").upper()
+        if mtype not in VALID_MOVE_TYPES:
+            rejected.append(f"{pname}: invalid move_type '{mtype}'")
+            continue
+
+        if not f_team and mtype in {"NWSL_TRANSFER", "DEPARTURE", "SEI_OUT", "LOAN_OUT"}:
+            if asa_hit and str(asa_hit.get("last_season")) == "2026":
+                f_team = clean_club(asa_hit.get("last_team"))
+
+        if mtype in {"DEPARTURE", "SEI_OUT", "LOAN_OUT"} and not f_team:
+            rejected.append(f"{pname} ({mtype}): missing valid from_team")
+            continue
+        if mtype == "NWSL_TRANSFER" and (not f_team or not t_team):
+            rejected.append(f"{pname} (NWSL_TRANSFER): requires both valid from_team & to_team")
+            continue
+        if mtype in {"INTL_TRANSFER", "COLLEGE", "SEI_RETURN", "LOAN_IN", "ROLE_OVERRIDE"} and not t_team:
+            rejected.append(f"{pname} ({mtype}): missing valid to_team")
+            continue
+
+        pos = (asa_hit["asa_pos"] if (asa_hit and asa_hit.get("asa_pos")) else None) or clean_pos(item.get("position")) or "CM"
+        role_v = clean_str(item.get("role"))
+        if role_v not in VALID_ROLES:
+            role_v = None
+        notes_v = clean_str(item.get("notes"))
+
+        # Exact duplicate check
+        dup = any(
+            norm_key(r["player_name"]) == pkey and r["move_type"] == mtype
+            and r["from_team"] == f_team and r["to_team"] == t_team
+            for r in existing
+        )
+        if dup:
+            skipped.append(f"{pname} ({mtype} {f_team or '-'} -> {t_team or '-'}): already present")
+            continue
+
+        # Upgrade existing DEPARTURE -> NWSL_TRANSFER
+        if mtype == "NWSL_TRANSFER":
+            upgraded_row = False
+            for r in existing:
+                if norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE" and r["from_team"] == f_team:
+                    r["move_type"] = "NWSL_TRANSFER"
+                    r["to_team"] = t_team
+                    if not r["position"]:
+                        r["position"] = pos
+                    if notes_v:
+                        r["notes"] = notes_v
+                    upgraded.append(f"{pname}: upgraded DEPARTURE ({f_team}) -> NWSL_TRANSFER ({f_team} -> {t_team})")
+                    upgraded_row = True
+                    break
+            if upgraded_row:
+                continue
+
+        # Skip redundant DEPARTURE if already recorded as NWSL_TRANSFER from same club
+        if mtype == "DEPARTURE":
+            if any(norm_key(r["player_name"]) == pkey and r["move_type"] == "NWSL_TRANSFER" and r["from_team"] == f_team for r in existing):
+                skipped.append(f"{pname} (DEPARTURE {f_team}): already recorded as NWSL_TRANSFER")
+                continue
+
+        existing.append({
+            "player_name": pname,
+            "move_type": mtype,
+            "from_team": f_team,
+            "to_team": t_team,
+            "position": pos,
+            "soccerdonna_mv_eur": clean_num(item.get("soccerdonna_mv_eur")),
+            "transfer_fee_usd": clean_num(item.get("transfer_fee_usd")),
+            "age": clean_num(item.get("age")),
+            "nt_caps": clean_num(item.get("nt_caps"), as_int=True),
+            "league_tier": clean_num(item.get("league_tier"), as_int=True),
+            "rookie_tier": clean_num(item.get("rookie_tier"), as_int=True),
+            "role": role_v,
+            "min_override": clean_num(item.get("min_override")),
+            "notes": notes_v,
+        })
+        added.append(f"{pname} ({mtype} | {f_team or '-'} -> {t_team or '-'} | {pos})")
+
+    n_changes = len(added) + len(upgraded) + len(removed)
+    if n_changes > 0:
+        existing.sort(key=lambda r: (
+            MOVE_SORT_ORDER.get(r["move_type"], 99),
+            r["to_team"] or r["from_team"] or "",
+            r["player_name"],
+        ))
+        write_clean_workbook(args.xlsx, existing, guide_rows)
+        if args.csv:
+            with open(args.csv, "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=EXPECTED_COLS)
+                w.writeheader()
+                for r in existing:
+                    w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in EXPECTED_COLS})
+
+    print(f"CHANGES={n_changes} | ADDED={len(added)} | UPGRADED={len(upgraded)} | REMOVED={len(removed)} | SKIPPED={len(skipped)} | REJECTED={len(rejected)} | TOTAL_ROWS={len(existing)}")
+    if added:
+        print("\n--- ADDED ---\n" + "\n".join(f"  + {x}" for x in added))
+    if upgraded:
+        print("\n--- UPGRADED ---\n" + "\n".join(f"  ^ {x}" for x in upgraded))
+    if removed:
+        print("\n--- REMOVED ---\n" + "\n".join(f"  - {x}" for x in removed))
+    if rejected:
+        print("\n--- REJECTED ---\n" + "\n".join(f"  ! {x}" for x in rejected))
+
+
+if __name__ == "__main__":
+    main()

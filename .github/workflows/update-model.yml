@@ -1,0 +1,99 @@
+name: Update NWSL Prediction Model & Website
+
+on:
+  schedule:
+    # Twice daily (9:30 AM PT & 5:30 PM PT during standard time / 10:30 AM & 6:30 PM PDT)
+    - cron: "30 1,17 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "model/2027_offseason_moves.xlsx"
+      - "model/2027_offseason_moves.csv"
+      - "model/nwsl_prediction_model.R"
+      - "model/nwsl_offseason_module.R"
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "Target NWSL season year"
+        required: false
+        default: "2027"
+
+permissions:
+  contents: write
+
+jobs:
+  update-site:
+    runs-on: ubuntu-latest
+    env:
+      CHROMOTE_CHROME: /usr/bin/google-chrome
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup R (with Posit Package Manager binaries)
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.4.1"
+          use-public-rspm: true
+
+      - name: Install system libraries for R packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libcurl4-openssl-dev libssl-dev libxml2-dev libfontconfig1-dev \
+            libharfbuzz-dev libfribidi-dev libfreetype6-dev libpng-dev \
+            libtiff5-dev libjpeg-dev
+
+      - name: Cache R package library
+        uses: actions/cache@v4
+        with:
+          path: ~/R/library
+          key: ${{ runner.os }}-r44-nwsl-v1
+
+      - name: Install required R packages
+        run: |
+          mkdir -p ~/R/library
+          R_LIBS_USER=~/R/library Rscript -e '
+            pkgs <- c("tidyverse","httr2","jsonlite","openxlsx","readxl",
+                      "rvest","xml2","gt","gtExtras","webshot2","chromote",
+                      "ggrepel","scales")
+            missing <- pkgs[!(pkgs %in% rownames(installed.packages()))]
+            if (length(missing) > 0) {
+              install.packages(missing, lib = "~/R/library",
+                               repos = "https://packagemanager.posit.co/cran/__linux__/noble/latest")
+            }
+          '
+
+      - name: Optional — Sync latest 2027_offseason_moves.xlsx from Google Sheets export URL
+        if: ${{ secrets.MOVES_XLSX_URL != '' }}
+        run: |
+          curl -fsSL "${{ secrets.MOVES_XLSX_URL }}" -o model/2027_offseason_moves.xlsx
+
+      - name: Run NWSL Prediction Model
+        run: |
+          SEASON="${{ github.event.inputs.season || '2027' }}"
+          R_LIBS_USER=~/R/library Rscript model/nwsl_prediction_model.R \
+            --season="${SEASON}" \
+            --output-dir=outputs_latest
+
+      - name: Export JSON & Logos for GitHub Pages (docs/)
+        run: |
+          SEASON="${{ github.event.inputs.season || '2027' }}"
+          R_LIBS_USER=~/R/library Rscript model/export_web_json.R \
+            --season="${SEASON}" \
+            --model-dir=outputs_latest \
+            --out-json=docs/data/model_data.json \
+            --logos-dest=docs/assets/logos
+
+      - name: Commit & push updated website data
+        run: |
+          git config user.name "NWSL Model Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docs/data/model_data.json docs/assets/logos/
+          if git diff --cached --quiet; then
+            echo "No website data changes to commit."
+          else
+            git commit -m "chore: refresh NWSL model projections ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git push
+          fi

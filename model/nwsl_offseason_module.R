@@ -1,0 +1,942 @@
+#!/usr/bin/env Rscript
+# ==============================================================================
+# NWSL Offseason Roster, Position-Scaled g+, Soccerdonna Bridge & Depth-Chart Module
+# ==============================================================================
+# Empirically calibrated & LOSO cross-validated on 2022-2026 NWSL seasons:
+#   - Pre_O_Elo_i = (1 - r_i) * End_O_Elo_i + r_i * 1000 + 3.5 * Squad_O_i
+#   - Pre_D_Elo_i = (1 - r_i) * End_D_Elo_i + r_i * 1000 + 1.5 * Squad_D_i
+#   - r_i = 0.25 + 0.50 * (mean_continuity - continuity_i), clamped to [0.10, 0.60]
+#   - Expansion clubs: 975 + 2.0 * Squad_O_i / Squad_D_i
+#
+# Player valuation sources:
+#   1. All NWSL players (returning, intra-league transfers, departures, SEI returns):
+#      100% 3-year recency-weighted ASA outfield + GK g+ (position-equalized &
+#      Empirical-Bayes minutes-shrunk).
+#   2. External / international transfers (no recent NWSL g+):
+#      Soccerdonna Market Value -> NWSL g+ bridge (fit on non-CB NWSL players so
+#      CB g+ noise does not flatten the curve), with transfer fee & league/role/NT
+#      rubric fallback.
+#   3. College / U-18 signings:
+#      3-tier empirical Year-1 rookie priors (Blue-Chip / Power-4 Starter / Depth).
+#   4. Position-group minute budgets (GK 2700, CB 5400, FB 5400, MID 8100, FWD 8100):
+#      Unreplaced departures scale up bench/replacement minutes automatically;
+#      low-rated backup signings sit behind incumbents; uncertain battles split smoothly.
+# ==============================================================================
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(httr2)
+  library(jsonlite)
+  library(rvest)
+  library(xml2)
+  library(openxlsx)
+})
+
+# ==============================================================================
+# 0. CALIBRATED OFFSEASON MODEL CONSTANTS & POSITION MAPS
+# ==============================================================================
+
+OFFSEASON_DEFAULTS <- list(
+  # 3-year recency weights (most recent season first)
+  season_weights = c(0.55, 0.30, 0.15),
+
+  # Empirical Bayes shrinkage pseudo-minutes by ASA general_position
+  # Calibrated to 2023-2026 YoY stability (GK r=0.19, DEF r=0.40, MID r=0.50, ATT r=0.57)
+  shrinkage_m0 = c(
+    GK = 2800,
+    CB = 1300,
+    FB = 1300,
+    DM = 1000,
+    CM = 1000,
+    AM = 800,
+    W  = 800,
+    ST = 800
+  ),
+
+  # Target per-96 impact SD when pos_scale_mode == "equalized"
+  pos_target_sd = c(
+    GK = 0.085,
+    CB = 0.080,
+    FB = 0.075,
+    DM = 0.080,
+    CM = 0.080,
+    AM = 0.085,
+    W  = 0.095,
+    ST = 0.095
+  ),
+
+  # Position-aware split of total player impact into Offensive vs Defensive Elo
+  pos_off_share = c(
+    GK = 0.05,
+    CB = 0.25,
+    FB = 0.45,
+    DM = 0.40,
+    CM = 0.60,
+    AM = 0.85,
+    W  = 0.85,
+    ST = 0.90
+  ),
+
+  # Position-group 30-match regular-season minute budgets (total = 29,700 min)
+  group_budgets = c(
+    GK  = 2700,
+    CB  = 5400,
+    FB  = 5400,
+    MID = 8100,
+    FWD = 8100
+  ),
+  group_max_min = c(
+    GK  = 2700,
+    CB  = 2600,
+    FB  = 2600,
+    MID = 2600,
+    FWD = 2600
+  ),
+
+  # Replacement-level player rating (scaled g+ per 96) for unfilled minutes
+  replacement_g96 = -0.025,
+
+  # Default zero-leakage newcomer rating when no MV/tier is provided
+  default_newcomer_g96 = -0.015,
+
+  # Empirical rookie tier priors (scaled g+ per 96)
+  rookie_tier_g96 = c(
+    "1" =  0.030,  # Blue-Chip (MAC Hermann / 1st-Team AA / Top-15 TDS / 3-4 yr deal)
+    "2" = -0.008,  # Power-4 Starter (All-Conference / Top-50 TDS)
+    "3" = -0.025   # Depth / Mid-Major / 1-year deal (replacement level)
+  ),
+
+  # Empirically calibrated preseason conversion & reversion parameters (2022-2026 CV)
+  base_reversion    = 0.25, # Base offseason mean reversion (down from 1/3)
+  cont_slope        = 0.50, # Continuity slope: rev_i = base_rev + slope * (mean_c - c_i)
+  elo_per_squad_O   = 3.50, # Elo points per 1.0 projected Squad_O (r = 0.51 with xGF)
+  elo_per_squad_D   = 1.50, # Elo points per 1.0 projected Squad_D (r = 0.33 with -xGA)
+  exp_elo_per_squad = 2.00, # Expansion club Elo per 1.0 projected Squad_O / Squad_D
+
+  # Keep NWSL players 100% ASA g+ for consistency (MV bridge used only for external transfers)
+  def_mv_blend   = 0.0,
+  pos_scale_mode = "equalized",
+  alloc_gamma    = 1.6
+)
+
+map_pos_to_group <- function(pos) {
+  pos <- toupper(trimws(as.character(pos)))
+  case_when(
+    pos == "GK"                                  ~ "GK",
+    pos == "CB"                                  ~ "CB",
+    pos %in% c("FB", "LB", "RB", "WB")           ~ "FB",
+    pos %in% c("DM", "CM", "AM", "MF", "MID")    ~ "MID",
+    pos %in% c("W", "ST", "LW", "RW", "FW", "FWD") ~ "FWD",
+    TRUE                                         ~ "MID"
+  )
+}
+
+standardize_club_name <- function(x) {
+  x <- trimws(as.character(x))
+  alias_map <- c(
+    "Gotham FC"              = "NJ/NY Gotham FC",
+    "NJ/NY Gotham"           = "NJ/NY Gotham FC",
+    "Utah Royals"            = "Utah Royals FC",
+    "Portland Thorns"        = "Portland Thorns FC",
+    "NC Courage"             = "North Carolina Courage",
+    "Racing Louisville"      = "Racing Louisville FC",
+    "SD Wave"                = "San Diego Wave FC",
+    "San Diego Wave"         = "San Diego Wave FC",
+    "Current"                = "Kansas City Current",
+    "Reign"                  = "Seattle Reign FC",
+    "OL Reign"               = "Seattle Reign FC",
+    "Chicago Stars"          = "Chicago Stars FC",
+    "Chicago Red Stars"      = "Chicago Stars FC",
+    "Royals"                 = "Utah Royals FC",
+    "Houston"                = "Houston Dash",
+    "Boston Legacy"          = "Boston Legacy FC",
+    "Denver Summit"          = "Denver Summit FC",
+    "Angel City"             = "Angel City FC",
+    "Orlando"                = "Orlando Pride",
+    "Washington"             = "Washington Spirit"
+  )
+  mapped <- unname(alias_map[x])
+  ifelse(is.na(mapped), x, mapped)
+}
+
+normalize_player_key <- function(name) {
+  x <- tolower(trimws(as.character(name)))
+  x <- iconv(x, from = "UTF-8", to = "ASCII//TRANSLIT")
+  x <- gsub("[^a-z0-9 ]", "", x)
+  gsub("\\s+", " ", trimws(x))
+}
+
+asa_get_json <- function(path_query, retries = 3L, timeout_sec = 25) {
+  url <- paste0("https://app.americansocceranalysis.com/api/v1/nwsl", path_query)
+  req <- request(url) |>
+    req_user_agent("NWSL-Offseason-Model/1.0 (R httr2)") |>
+    req_timeout(timeout_sec) |>
+    req_retry(max_tries = retries, backoff = ~ 1.5 ^ .x)
+  resp <- req_perform(req)
+  resp_body_json(resp, simplifyVector = FALSE)
+}
+
+# ==============================================================================
+# 1. ASA MULTI-YEAR PLAYER & GOALKEEPER g+ INGESTION (WITH DISK CACHE)
+# ==============================================================================
+
+parse_asa_gplus_list <- function(raw_list, is_gk = FALSE, season_val = NA_integer_) {
+  if (length(raw_list) == 0) return(tibble())
+
+  map_dfr(raw_list, function(item) {
+    mins <- as.numeric(item$minutes_played %||% 0)
+    if (is.na(mins) || mins <= 0) return(NULL)
+
+    tid <- item$team_id
+    if (is.list(tid)) tid <- tid[[1]]
+    pos <- if (is_gk) "GK" else as.character(item$general_position %||% "CM")
+
+    dat <- item$data
+    tot <- 0; off <- 0; dfn <- 0
+    for (act in dat) {
+      atype <- as.character(act$action_type %||% "")
+      val   <- as.numeric(act$goals_added_above_avg %||% 0)
+      if (is.na(val)) val <- 0
+      tot <- tot + val
+      if (is_gk) {
+        if (atype == "Passing") off <- off + val else dfn <- dfn + val
+      } else {
+        if (atype %in% c("Shooting", "Passing", "Dribbling", "Receiving")) {
+          off <- off + val
+        } else {
+          dfn <- dfn + val
+        }
+      }
+    }
+
+    tibble(
+      player_id      = as.character(item$player_id),
+      team_id        = as.character(tid),
+      season         = as.integer(season_val),
+      position       = pos,
+      minutes_played = mins,
+      gplus_total    = tot,
+      gplus_off      = off,
+      gplus_def      = dfn
+    )
+  })
+}
+
+fetch_asa_season_player_stats <- function(seasons, cache_dir = NULL) {
+  if (!is.null(cache_dir)) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+
+  meta_cache <- if (!is.null(cache_dir)) file.path(cache_dir, "asa_meta.rds") else NULL
+  if (!is.null(meta_cache) && file.exists(meta_cache)) {
+    meta <- readRDS(meta_cache)
+  } else {
+    teams_raw <- asa_get_json("/teams")
+    teams_df <- map_dfr(teams_raw, ~ tibble(
+      team_id   = as.character(.x$team_id),
+      team_name = standardize_club_name(.x$team_name)
+    ))
+    players_raw <- asa_get_json("/players")
+    players_df <- map_dfr(players_raw, ~ tibble(
+      player_id   = as.character(.x$player_id),
+      player_name = as.character(.x$player_name %||% ""),
+      birth_date  = as.character(.x$birth_date %||% NA_character_),
+      nationality = as.character(.x$nationality %||% NA_character_),
+      primary_pos = as.character(.x$primary_general_position %||% NA_character_)
+    )) |> distinct(player_id, .keep_all = TRUE)
+
+    meta <- list(teams = teams_df, players = players_df)
+    if (!is.null(meta_cache)) saveRDS(meta, meta_cache)
+  }
+
+  all_stats <- map_dfr(seasons, function(yr) {
+    cpath <- if (!is.null(cache_dir)) file.path(cache_dir, sprintf("asa_gplus_%d.rds", yr)) else NULL
+    if (!is.null(cpath) && file.exists(cpath)) return(readRDS(cpath))
+
+    message(sprintf("  [ASA] Fetching %d outfield + GK g+ (split_by_teams=true)...", yr))
+    out_raw <- asa_get_json(sprintf("/players/goals-added?season_name=%d&split_by_teams=true", yr))
+    gk_raw  <- asa_get_json(sprintf("/goalkeepers/goals-added?season_name=%d&split_by_teams=true", yr))
+
+    df <- bind_rows(
+      parse_asa_gplus_list(out_raw, is_gk = FALSE, season_val = yr),
+      parse_asa_gplus_list(gk_raw,  is_gk = TRUE,  season_val = yr)
+    ) |>
+      left_join(meta$teams, by = "team_id") |>
+      left_join(meta$players, by = "player_id")
+
+    if (!is.null(cpath)) saveRDS(df, cpath)
+    df
+  })
+
+  list(stats = all_stats, teams = meta$teams, players = meta$players)
+}
+
+fetch_asa_spring_rosters <- function(seasons, teams_df, players_df, cache_dir = NULL) {
+  if (!is.null(cache_dir)) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+
+  map_dfr(seasons, function(yr) {
+    cpath <- if (!is.null(cache_dir)) file.path(cache_dir, sprintf("asa_spring_%d.rds", yr)) else NULL
+    if (!is.null(cpath) && file.exists(cpath)) return(readRDS(cpath))
+
+    message(sprintf("  [ASA] Fetching %d spring roster window (%d-03-01 to %d-06-30)...", yr, yr, yr))
+    out_raw <- asa_get_json(sprintf("/players/goals-added?start_date=%d-03-01&end_date=%d-06-30&split_by_teams=true", yr, yr))
+    gk_raw  <- asa_get_json(sprintf("/goalkeepers/goals-added?start_date=%d-03-01&end_date=%d-06-30&split_by_teams=true", yr, yr))
+
+    df <- bind_rows(
+      parse_asa_gplus_list(out_raw, is_gk = FALSE, season_val = yr),
+      parse_asa_gplus_list(gk_raw,  is_gk = TRUE,  season_val = yr)
+    ) |>
+      left_join(teams_df, by = "team_id") |>
+      left_join(players_df, by = "player_id") |>
+      group_by(season, team_name, player_id, player_name) |>
+      summarise(
+        position   = position[which.max(minutes_played)],
+        spring_min = sum(minutes_played),
+        .groups    = "drop"
+      )
+
+    if (!is.null(cpath)) saveRDS(df, cpath)
+    df
+  })
+}
+
+# ==============================================================================
+# 2. MULTI-YEAR POSITION-SCALED PLAYER TALENT ENGINE (100% ASA g+ FOR NWSL)
+# ==============================================================================
+
+build_player_talent_ratings <- function(asa_stats, target_season, params = OFFSEASON_DEFAULTS) {
+  prior_seasons <- seq.int(target_season - 1L, target_season - length(params$season_weights), by = -1L)
+  w_map <- setNames(params$season_weights, as.character(prior_seasons))
+
+  hist <- asa_stats |>
+    filter(season %in% prior_seasons, minutes_played > 0) |>
+    group_by(player_id, player_name, season) |>
+    summarise(
+      position       = position[which.max(minutes_played)],
+      minutes_played = sum(minutes_played),
+      gplus_total    = sum(gplus_total),
+      gplus_off      = sum(gplus_off),
+      gplus_def      = sum(gplus_def),
+      .groups        = "drop"
+    ) |>
+    mutate(
+      g96_tot  = gplus_total * 96 / minutes_played,
+      g96_off  = gplus_off   * 96 / minutes_played,
+      g96_def  = gplus_def   * 96 / minutes_played,
+      s_weight = unname(w_map[as.character(season)])
+    )
+
+  pos_sds <- hist |>
+    filter(minutes_played >= 600) |>
+    group_by(position) |>
+    summarise(raw_sd = sd(g96_tot, na.rm = TRUE), .groups = "drop")
+
+  hist |>
+    arrange(player_id, desc(season)) |>
+    group_by(player_id, player_name) |>
+    summarise(
+      position        = position[1],
+      pos_group       = map_pos_to_group(position[1]),
+      last_season     = max(season),
+      last_season_min = sum(minutes_played[season == (target_season - 1L)]),
+      eff_min         = sum(minutes_played * s_weight) / sum(params$season_weights),
+      w_g96_tot       = sum(gplus_total * s_weight) * 96 / sum(minutes_played * s_weight),
+      w_g96_off       = sum(gplus_off   * s_weight) * 96 / sum(minutes_played * s_weight),
+      w_g96_def       = sum(gplus_def   * s_weight) * 96 / sum(minutes_played * s_weight),
+      seasons_played  = n(),
+      .groups         = "drop"
+    ) |>
+    left_join(pos_sds, by = "position") |>
+    mutate(
+      m0           = coalesce(unname(params$shrinkage_m0[position]), 1000),
+      shrink_fac   = eff_min / (eff_min + m0),
+      shrunk_tot   = w_g96_tot * shrink_fac,
+      shrunk_off   = w_g96_off * shrink_fac,
+      shrunk_def   = w_g96_def * shrink_fac,
+      target_sd    = coalesce(unname(params$pos_target_sd[position]), 0.085),
+      pos_mult     = if (params$pos_scale_mode == "equalized") {
+        pmin(2.0, pmax(0.30, target_sd / coalesce(raw_sd, target_sd)))
+      } else {
+        1.0
+      },
+      rating_g96   = shrunk_tot * pos_mult,
+      base_o_share = coalesce(unname(params$pos_off_share[position]), 0.50),
+      off_g96      = if (params$pos_scale_mode == "equalized") {
+        0.75 * (rating_g96 * base_o_share) + 0.25 * (shrunk_off * pos_mult)
+      } else {
+        shrunk_off
+      },
+      def_g96      = if (params$pos_scale_mode == "equalized") {
+        0.75 * (rating_g96 * (1 - base_o_share)) + 0.25 * (shrunk_def * pos_mult)
+      } else {
+        shrunk_def
+      },
+      player_key   = normalize_player_key(player_name)
+    )
+}
+
+# ==============================================================================
+# 3. SOCCERDONNA MARKET VALUE SCRAPER & NON-CB BRIDGE (EXTERNAL TRANSFERS ONLY)
+# ==============================================================================
+
+fetch_soccerdonna_nwsl <- function(cache_file = NULL, force_refresh = FALSE) {
+  if (!is.null(cache_file) && file.exists(cache_file) && !force_refresh) {
+    return(read_csv(cache_file, show_col_types = FALSE))
+  }
+
+  message("  [Soccerdonna] Fetching NWSL club rosters & market values...")
+  ua <- "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
+
+  league_url <- "https://www.soccerdonna.de/en/nwsl/startseite/wettbewerb_NWSL.html"
+  pg <- read_html(request(league_url) |> req_user_agent(ua) |> req_timeout(20) |> req_perform() |> resp_body_string())
+
+  links <- pg |> html_elements("a[href*='/startseite/verein_']") |> html_attr("href") |> unique()
+  links <- links[!grepl("-ii/|without-club", links, ignore.case = TRUE)]
+
+  all_players <- map_dfr(links, function(rel_url) {
+    Sys.sleep(0.25)
+    club_url <- paste0("https://www.soccerdonna.de", rel_url)
+    tryCatch({
+      cpg <- read_html(request(club_url) |> req_user_agent(ua) |> req_timeout(20) |> req_perform() |> resp_body_string())
+      club_title <- cpg |> html_element("h1") |> html_text2() |> standardize_club_name()
+
+      rows <- cpg |> html_elements("tr.hell, tr.dunkel")
+      map_dfr(rows, function(tr) {
+        a_node <- tr |> html_element("a[href*='/profil/spieler_']")
+        if (inherits(a_node, "xml_missing")) return(NULL)
+        pname <- a_node |> html_text2() |> trimws()
+
+        mv_node <- tr |> html_element("td[data-sort]")
+        mv_val <- if (!inherits(mv_node, "xml_missing")) suppressWarnings(as.numeric(html_attr(mv_node, "data-sort"))) else NA_real_
+
+        tds <- tr |> html_elements("td.ac") |> html_text2()
+        age_val <- suppressWarnings(as.integer(tds[grepl("^\\d{2}$", trimws(tds))][1]))
+
+        nt_title <- tr |> html_element("td.ac img[title*='national team']") |> html_attr("title")
+        nt_caps <- if (!is.na(nt_title) && grepl("(\\d+)\\s+Match", nt_title)) {
+          as.integer(sub(".*?(\\d+)\\s+Match.*", "\\1", nt_title))
+        } else {
+          0L
+        }
+
+        pos_txt <- tr |> html_element("td.s10") |> html_text2()
+        sd_pos <- case_when(
+          grepl("Goalkeeper|Torwart", pos_txt, ignore.case = TRUE)      ~ "GK",
+          grepl("IV|Centre-Back", pos_txt, ignore.case = TRUE)          ~ "CB",
+          grepl("LV|RV|Full-Back|Defence", pos_txt, ignore.case = TRUE) ~ "FB",
+          grepl("DM", pos_txt, ignore.case = TRUE)                      ~ "DM",
+          grepl("Midfield|ZM|OM", pos_txt, ignore.case = TRUE)          ~ "CM",
+          grepl("Attack|Forward|Striker|MS|LA|RA", pos_txt, ignore.case = TRUE) ~ "W",
+          TRUE ~ "CM"
+        )
+
+        tibble(
+          player_name = pname,
+          player_key  = normalize_player_key(pname),
+          sd_team     = club_title,
+          sd_pos      = sd_pos,
+          age         = age_val,
+          nt_caps     = coalesce(nt_caps, 0L),
+          mv_eur      = mv_val
+        )
+      })
+    }, error = function(e) {
+      warning(sprintf("Soccerdonna fetch failed for %s: %s", rel_url, e$message))
+      tibble()
+    })
+  }) |>
+    filter(!is.na(mv_eur), mv_eur > 0) |>
+    distinct(player_key, .keep_all = TRUE)
+
+  if (!is.null(cache_file) && nrow(all_players) > 0) {
+    dir.create(dirname(cache_file), recursive = TRUE, showWarnings = FALSE)
+    write_csv(all_players, cache_file)
+  }
+  message(sprintf("  [Soccerdonna] Loaded %d NWSL players with market values.", nrow(all_players)))
+  all_players
+}
+
+# Fit bridge strictly on non-CBs (where MV correlates r=0.45-0.60 with ASA g+)
+# so CB on-ball g+ noise does not flatten the international transfer valuation curve.
+fit_soccerdonna_mv_bridge <- function(player_ratings, sd_df) {
+  joined <- player_ratings |>
+    filter(eff_min >= 500, pos_group != "CB") |>
+    inner_join(sd_df, by = "player_key") |>
+    mutate(
+      log_mv = log10(mv_eur),
+      has_nt = as.numeric(nt_caps >= 5L),
+      age_c  = coalesce(age, 25) - 25
+    )
+
+  if (nrow(joined) < 30) {
+    warning("Too few matched non-CB Soccerdonna players to fit bridge; using fallback.")
+    return(NULL)
+  }
+
+  fit <- lm(rating_g96 ~ log_mv + has_nt + age_c, data = joined)
+  r_val <- cor(joined$rating_g96, fitted(fit))
+  message(sprintf("  [MV Bridge] Fit on %d non-CB NWSL players | r = %.3f | R^2 = %.3f | slope(log10 MV) = %+.4f",
+                  nrow(joined), r_val, summary(fit)$r.squared, coef(fit)[["log_mv"]]))
+  list(model = fit, data = joined, r = r_val, r2 = summary(fit)$r.squared)
+}
+
+predict_external_player_g96 <- function(mv_eur = NA_real_, transfer_fee_usd = NA_real_,
+                                        age = 24, nt_caps = 0L, league_tier = 2L,
+                                        role_hint = "Rotation", mv_bridge = NULL,
+                                        params = OFFSEASON_DEFAULTS) {
+  eff_mv <- mv_eur
+  if (!is.na(transfer_fee_usd) && transfer_fee_usd > 0) {
+    fee_eur <- transfer_fee_usd * 0.92
+    eff_mv <- if (is.na(eff_mv) || eff_mv <= 0) fee_eur * 0.85 else max(eff_mv, 0.5 * eff_mv + 0.5 * fee_eur)
+  }
+
+  if (!is.null(mv_bridge) && !is.na(eff_mv) && eff_mv > 0) {
+    nd <- tibble(
+      log_mv = log10(pmax(15000, pmin(2500000, eff_mv))),
+      has_nt = as.numeric(coalesce(nt_caps, 0L) >= 5L),
+      age_c  = coalesce(age, 24) - 25
+    )
+    pred <- as.numeric(predict(mv_bridge$model, newdata = nd))
+    return(pmax(-0.04, pmin(0.09, pred)))
+  }
+
+  tier_base <- switch(as.character(coalesce(league_tier, 2L)),
+    "1" =  0.025, # WSL / top UWCL clubs
+    "2" =  0.005, # Liga F / Premiere Ligue / Bundesliga / Serie A
+    "3" = -0.012, # Sweden / Brazil / Mexico / Japan / Australia / USLS
+    -0.020
+  )
+  role_adj <- switch(tolower(coalesce(role_hint, "rotation")),
+    "starter"  =  0.015,
+    "rotation" =  0.000,
+    "backup"   = -0.015,
+    0.000
+  )
+  nt_adj <- if (coalesce(nt_caps, 0L) >= 10L) 0.012 else if (coalesce(nt_caps, 0L) >= 3L) 0.005 else 0
+  pmax(-0.04, pmin(0.08, tier_base + role_adj + nt_adj))
+}
+
+# ==============================================================================
+# 4. POSITION-GROUP MINUTE-BUDGET DEPTH CHART ALLOCATOR
+# ==============================================================================
+
+allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON_DEFAULTS) {
+  if (nrow(group_df) == 0) {
+    return(tibble(
+      player_id      = "REPLACEMENT",
+      player_name    = "Replacement Level",
+      position       = "REPL",
+      pos_group      = NA_character_,
+      prior_team_min = 0,
+      rating_g96     = params$replacement_g96,
+      off_g96        = params$replacement_g96 * 0.5,
+      def_g96        = params$replacement_g96 * 0.5,
+      proj_min       = budget,
+      is_returning   = FALSE,
+      role           = NA_character_,
+      rating_source  = "Replacement"
+    ))
+  }
+
+  df <- group_df |>
+    mutate(
+      talent_min_prior = pmax(250, pmin(max_min, 1250 + rating_g96 * 16000)),
+      base_priority = case_when(
+        !is.na(min_override) & min_override >= 0 ~ min_override,
+        is_returning & prior_team_min > 0        ~ 0.65 * prior_team_min + 0.35 * talent_min_prior,
+        TRUE                                     ~ talent_min_prior
+      ),
+      role_mult = case_when(
+        tolower(coalesce(role, "")) == "starter"  ~ 1.45,
+        tolower(coalesce(role, "")) == "rotation" ~ 1.00,
+        tolower(coalesce(role, "")) == "split"    ~ 1.00,
+        tolower(coalesce(role, "")) == "backup"   ~ 0.35,
+        tolower(coalesce(role, "")) == "sei"      ~ 0.00,
+        TRUE                                      ~ 1.00
+      ),
+      priority = if_else(!is.na(min_override) & min_override >= 0, min_override, base_priority * role_mult),
+      indiv_cap = case_when(
+        !is.na(min_override) & min_override >= 0 ~ min_override,
+        tolower(coalesce(role, "")) == "backup"  ~ pmin(max_min, 800),
+        tolower(coalesce(role, "")) == "sei"     ~ 0,
+        TRUE                                     ~ max_min
+      )
+    )
+
+  n <- nrow(df)
+  alloc <- rep(0, n)
+  locked <- !is.na(df$min_override) & df$min_override >= 0
+  alloc[locked] <- pmin(df$min_override[locked], max_min)
+
+  rem_budget <- max(0, budget - sum(alloc))
+  active <- which(!locked & df$indiv_cap > 0 & df$priority > 0)
+
+  for (iter in 1:12) {
+    if (rem_budget <= 1e-3 || length(active) == 0) break
+    w <- (df$priority[active]) ^ params$alloc_gamma
+    if (sum(w) <= 0) break
+    proposed <- rem_budget * (w / sum(w))
+
+    room <- df$indiv_cap[active] - alloc[active]
+    over <- proposed > room
+    if (!any(over)) {
+      alloc[active] <- alloc[active] + proposed
+      rem_budget <- 0
+      break
+    } else {
+      hit <- active[over]
+      alloc[hit] <- df$indiv_cap[hit]
+      rem_budget <- max(0, budget - sum(alloc))
+      active <- setdiff(active, hit)
+    }
+  }
+
+  df$proj_min <- alloc
+
+  unfilled <- budget - sum(df$proj_min)
+  if (unfilled > 1) {
+    grp_name <- df$pos_group[1]
+    o_share <- switch(grp_name, GK = 0.05, CB = 0.25, FB = 0.45, MID = 0.55, FWD = 0.88, 0.50)
+    repl_row <- tibble(
+      player_id      = paste0("REPL_", grp_name),
+      player_name    = paste0("Replacement (", grp_name, ")"),
+      position       = grp_name,
+      pos_group      = grp_name,
+      prior_team_min = 0,
+      rating_g96     = params$replacement_g96,
+      off_g96        = params$replacement_g96 * o_share,
+      def_g96        = params$replacement_g96 * (1 - o_share),
+      proj_min       = unfilled,
+      is_returning   = FALSE,
+      role           = "Replacement",
+      rating_source  = "Replacement"
+    )
+    df <- bind_rows(df, repl_row)
+  }
+
+  df
+}
+
+project_team_depth_chart <- function(team_roster_df, params = OFFSEASON_DEFAULTS) {
+  groups <- names(params$group_budgets)
+
+  allocated <- map_dfr(groups, function(g) {
+    sub <- team_roster_df |> filter(pos_group == g)
+    allocate_group_minutes(sub, params$group_budgets[[g]], params$group_max_min[[g]], params) |>
+      mutate(pos_group = g)
+  })
+
+  summary_df <- allocated |>
+    summarise(
+      squad_O        = sum((proj_min / 96) * off_g96, na.rm = TRUE),
+      squad_D        = sum((proj_min / 96) * def_g96, na.rm = TRUE),
+      squad_total    = squad_O + squad_D,
+      total_min      = sum(proj_min, na.rm = TRUE),
+      # Cap each returning player's continuity credit at their prior-year minutes with the club
+      # so a 300-min backup replacing a departed 2,700-min starter properly lowers continuity_pct!
+      returning_min  = sum(pmin(proj_min[is_returning], prior_team_min[is_returning]), na.rm = TRUE),
+      continuity_pct = returning_min / total_min
+    )
+
+  list(depth_chart = allocated, summary = summary_df)
+}
+
+compute_actual_squad_strength <- function(asa_stats, player_ratings, prev_season, params = OFFSEASON_DEFAULTS) {
+  prev_mins <- asa_stats |>
+    filter(season == prev_season, minutes_played > 0) |>
+    group_by(team_name, player_id, player_name) |>
+    summarise(
+      position       = position[which.max(minutes_played)],
+      minutes_played = sum(minutes_played),
+      .groups        = "drop"
+    ) |>
+    left_join(player_ratings |> select(player_id, rating_g96, off_g96, def_g96), by = "player_id") |>
+    mutate(
+      pos_group  = map_pos_to_group(position),
+      o_share    = coalesce(unname(params$pos_off_share[position]), 0.50),
+      rating_g96 = coalesce(rating_g96, params$replacement_g96),
+      off_g96    = coalesce(off_g96, rating_g96 * o_share),
+      def_g96    = coalesce(def_g96, rating_g96 * (1 - o_share))
+    )
+
+  prev_mins |>
+    group_by(team_name) |>
+    mutate(norm_min = minutes_played * (sum(params$group_budgets) / sum(minutes_played))) |>
+    summarise(
+      prev_squad_O = sum((norm_min / 96) * off_g96, na.rm = TRUE),
+      prev_squad_D = sum((norm_min / 96) * def_g96, na.rm = TRUE),
+      prev_total   = prev_squad_O + prev_squad_D,
+      .groups      = "drop"
+    )
+}
+
+# ==============================================================================
+# 5. APPLY OFFSEASON MOVES CSV -> CALIBRATED REVERSION & ELO ADJUSTMENTS
+# ==============================================================================
+
+compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, moves_df = NULL,
+                                                     sd_df = NULL, params = OFFSEASON_DEFAULTS) {
+  prev_season    <- target_season - 1L
+  player_ratings <- build_player_talent_ratings(asa_stats, target_season, params)
+
+  # Fit Soccerdonna MV bridge on non-CB NWSL players (used ONLY for external transfers)
+  mv_bridge <- if (!is.null(sd_df) && nrow(sd_df) > 0) {
+    fit_soccerdonna_mv_bridge(player_ratings, sd_df)
+  } else {
+    NULL
+  }
+
+  prev_strength <- compute_actual_squad_strength(asa_stats, player_ratings, prev_season, params)
+
+  # Baseline returning rosters from prev_season (100% ASA g+)
+  base_rosters <- asa_stats |>
+    filter(season == prev_season, minutes_played > 0) |>
+    group_by(team_name, player_id, player_name) |>
+    summarise(
+      position       = position[which.max(minutes_played)],
+      prior_team_min = sum(minutes_played),
+      .groups        = "drop"
+    ) |>
+    mutate(player_key = normalize_player_key(player_name)) |>
+    left_join(player_ratings |> select(player_id, rating_g96, off_g96, def_g96), by = "player_id") |>
+    mutate(
+      pos_group     = map_pos_to_group(position),
+      o_share       = coalesce(unname(params$pos_off_share[position]), 0.50),
+      rating_g96    = coalesce(rating_g96, params$replacement_g96),
+      off_g96       = coalesce(off_g96, rating_g96 * o_share),
+      def_g96       = coalesce(def_g96, rating_g96 * (1 - o_share)),
+      is_returning  = TRUE,
+      role          = NA_character_,
+      min_override  = NA_real_,
+      rating_source = "ASA_3yr"
+    )
+
+  proj_rosters <- base_rosters
+  applied_log  <- tibble()
+
+  if (!is.null(moves_df) && nrow(moves_df) > 0) {
+    moves <- moves_df |>
+      mutate(
+        player_key = normalize_player_key(player_name),
+        move_type  = toupper(trimws(as.character(move_type))),
+        from_team  = if_else(is.na(from_team) | !nzchar(trimws(as.character(from_team))), NA_character_, standardize_club_name(from_team)),
+        to_team    = if_else(is.na(to_team)   | !nzchar(trimws(as.character(to_team))),   NA_character_, standardize_club_name(to_team))
+      )
+
+    # 1. Remove departures / transfers out / SEI-out from from_team
+    removals <- moves |>
+      filter(move_type %in% c("DEPARTURE", "NWSL_TRANSFER", "SEI_OUT", "LOAN_OUT"), !is.na(from_team)) |>
+      select(team_name = from_team, player_key) |>
+      distinct()
+
+    proj_rosters <- proj_rosters |>
+      anti_join(removals, by = c("team_name", "player_key"))
+
+    # 2. Apply role/minute overrides for returning players
+    ret_overrides <- moves |>
+      filter(move_type == "ROLE_OVERRIDE", !is.na(to_team)) |>
+      select(team_name = to_team, player_key, new_role = role, new_min = min_override)
+    if (nrow(ret_overrides) > 0) {
+      proj_rosters <- proj_rosters |>
+        left_join(ret_overrides, by = c("team_name", "player_key")) |>
+        mutate(
+          role         = coalesce(as.character(new_role), role),
+          min_override = coalesce(suppressWarnings(as.numeric(new_min)), min_override)
+        ) |>
+        select(-new_role, -new_min)
+    }
+
+    # 3. Add incoming players (NWSL transfers, SEI returns, international transfers, college rookies)
+    additions <- moves |>
+      filter(move_type %in% c("NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "SEI_RETURN", "LOAN_IN"), !is.na(to_team))
+
+    if (nrow(additions) > 0) {
+      add_rows <- pmap_dfr(additions, function(...) {
+        row <- list(...)
+        pkey <- row$player_key
+        pos  <- toupper(trimws(as.character(row$position %||% "")))
+
+        asa_hit <- player_ratings |> filter(player_key == pkey) |> slice_head(n = 1)
+
+        if (nrow(asa_hit) == 1) {
+          r96 <- asa_hit$rating_g96[1]
+          o96 <- asa_hit$off_g96[1]
+          d96 <- asa_hit$def_g96[1]
+          pid <- asa_hit$player_id[1]
+          if (is.na(pos) || !nzchar(pos)) pos <- asa_hit$position[1]
+          grp <- map_pos_to_group(pos)
+          src <- "ASA_3yr"
+        } else if (row$move_type == "COLLEGE") {
+          if (is.na(pos) || !nzchar(pos)) pos <- "CM"
+          grp <- map_pos_to_group(pos)
+          osh <- coalesce(unname(params$pos_off_share[pos]), 0.50)
+          tier_str <- as.character(coalesce(suppressWarnings(as.integer(row$rookie_tier)), 2L))
+          r96 <- coalesce(unname(params$rookie_tier_g96[tier_str]), params$default_newcomer_g96)
+          o96 <- r96 * osh; d96 <- r96 * (1 - osh)
+          pid <- paste0("NEW_", pkey)
+          src <- paste0("Rookie_Tier_", tier_str)
+        } else {
+          if (is.na(pos) || !nzchar(pos)) pos <- "CM"
+          grp <- map_pos_to_group(pos)
+          osh <- coalesce(unname(params$pos_off_share[pos]), 0.50)
+          mv_val  <- suppressWarnings(as.numeric(row$soccerdonna_mv_eur %||% NA_real_))
+          fee_val <- suppressWarnings(as.numeric(row$transfer_fee_usd %||% NA_real_))
+          r96 <- predict_external_player_g96(
+            mv_eur           = mv_val,
+            transfer_fee_usd = fee_val,
+            age              = suppressWarnings(as.numeric(row$age %||% 24)),
+            nt_caps          = suppressWarnings(as.integer(row$nt_caps %||% 0L)),
+            league_tier      = suppressWarnings(as.integer(row$league_tier %||% 2L)),
+            role_hint        = as.character(row$role %||% "Rotation"),
+            mv_bridge        = mv_bridge,
+            params           = params
+          )
+          o96 <- r96 * osh; d96 <- r96 * (1 - osh)
+          pid <- paste0("EXT_", pkey)
+          src <- if (!is.na(mv_val) && mv_val > 0) "MV_Bridge" else if (!is.na(fee_val) && fee_val > 0) "Fee_Bridge" else "Rubric_Fallback"
+        }
+
+        tibble(
+          team_name      = row$to_team,
+          player_id      = pid,
+          player_name    = as.character(row$player_name),
+          position       = pos,
+          pos_group      = grp,
+          player_key     = pkey,
+          prior_team_min = 0,
+          rating_g96     = r96,
+          off_g96        = o96,
+          def_g96        = d96,
+          is_returning   = row$move_type == "SEI_RETURN",
+          role           = if (!is.null(row$role) && !is.na(row$role) && nzchar(trimws(as.character(row$role)))) as.character(row$role) else NA_character_,
+          min_override   = suppressWarnings(as.numeric(row$min_override %||% NA_real_)),
+          rating_source  = src
+        )
+      })
+
+      proj_rosters <- proj_rosters |>
+        anti_join(add_rows |> select(team_name, player_key), by = c("team_name", "player_key")) |>
+        bind_rows(add_rows)
+    }
+
+    applied_log <- moves |>
+      left_join(
+        player_ratings |> select(player_key, asa_pos = position, asa_rating_g96 = rating_g96, asa_last_min = last_season_min),
+        by = "player_key"
+      ) |>
+      select(player_name, move_type, from_team, to_team, position, asa_pos, asa_last_min, asa_rating_g96,
+             any_of(c("soccerdonna_mv_eur", "transfer_fee_usd", "rookie_tier", "role", "min_override", "notes")))
+  }
+
+  # 4. Run depth-chart minute allocation per club
+  all_clubs <- sort(unique(proj_rosters$team_name))
+  club_outputs <- map(all_clubs, function(cl) {
+    res <- project_team_depth_chart(proj_rosters |> filter(team_name == cl), params)
+    res$depth_chart <- res$depth_chart |> mutate(team_name = cl)
+    res$summary     <- res$summary |> mutate(team_name = cl)
+    res
+  })
+
+  all_depth_charts <- map_dfr(club_outputs, "depth_chart") |>
+    select(team_name, pos_group, position, player_name, is_returning, prior_team_min, proj_min,
+           rating_g96, off_g96, def_g96, role, rating_source) |>
+    arrange(team_name, factor(pos_group, levels = c("GK", "CB", "FB", "MID", "FWD")), desc(proj_min))
+
+  team_proj <- map_dfr(club_outputs, "summary") |>
+    left_join(prev_strength, by = "team_name") |>
+    mutate(
+      is_expansion = is.na(prev_squad_O),
+      net_O_goals  = if_else(is_expansion, squad_O, squad_O - prev_squad_O),
+      net_D_goals  = if_else(is_expansion, squad_D, squad_D - prev_squad_D)
+    )
+
+  # Compute continuity-weighted mean reversion rate r_i = 0.25 + 0.50 * (mean_c - c_i)
+  mean_cont <- mean(team_proj$continuity_pct[!team_proj$is_expansion], na.rm = TRUE)
+  if (is.na(mean_cont)) mean_cont <- 0.74
+
+  team_proj <- team_proj |>
+    mutate(
+      reversion_rate = if_else(
+        is_expansion,
+        NA_real_,
+        pmin(0.60, pmax(0.10, params$base_reversion + params$cont_slope * (mean_cont - continuity_pct)))
+      ),
+      raw_d_O_Elo = if_else(is_expansion, params$exp_elo_per_squad * squad_O, params$elo_per_squad_O * squad_O),
+      raw_d_D_Elo = if_else(is_expansion, params$exp_elo_per_squad * squad_D, params$elo_per_squad_D * squad_D)
+    )
+
+  # Zero-center returning clubs' squad Elo adjustments so league average stays anchored
+  ret_mO <- mean(team_proj$raw_d_O_Elo[!team_proj$is_expansion], na.rm = TRUE)
+  ret_mD <- mean(team_proj$raw_d_D_Elo[!team_proj$is_expansion], na.rm = TRUE)
+  if (is.na(ret_mO)) ret_mO <- 0
+  if (is.na(ret_mD)) ret_mD <- 0
+
+  team_proj <- team_proj |>
+    mutate(
+      d_O_Elo = if_else(is_expansion, raw_d_O_Elo, raw_d_O_Elo - ret_mO),
+      d_D_Elo = if_else(is_expansion, raw_d_D_Elo, raw_d_D_Elo - ret_mD)
+    ) |>
+    select(Team = team_name, is_expansion, continuity_pct, reversion_rate,
+           prev_squad_O, prev_squad_D, squad_O, squad_D, net_O_goals, net_D_goals,
+           d_O_Elo, d_D_Elo) |>
+    arrange(desc(d_O_Elo + d_D_Elo))
+
+  list(
+    team_adjustments = team_proj,
+    depth_charts     = all_depth_charts,
+    applied_moves    = applied_log,
+    player_ratings   = player_ratings,
+    mv_bridge        = mv_bridge,
+    params           = params
+  )
+}
+
+# Export an inspectable 4-sheet workbook for preseason depth-chart auditing
+export_offseason_workbook <- function(off_res, out_path, end_prev_elo = NULL) {
+  team_sheet <- off_res$team_adjustments
+  if (!is.null(end_prev_elo)) {
+    team_sheet <- team_sheet |>
+      left_join(end_prev_elo, by = "Team") |>
+      mutate(
+        proj_pre_bO = if_else(is_expansion, 975 + d_O_Elo, end_bO * (1 - reversion_rate) + 1000 * reversion_rate + d_O_Elo),
+        proj_pre_bD = if_else(is_expansion, 975 + d_D_Elo, end_bD * (1 - reversion_rate) + 1000 * reversion_rate + d_D_Elo),
+        proj_pre_bElo = 0.5 * (proj_pre_bO + proj_pre_bD)
+      ) |>
+      arrange(desc(proj_pre_bElo))
+  }
+
+  mv_ref <- tibble(
+    Profile = c(
+      "Global Superstar (500k EUR, 40 NT caps)",
+      "Top WSL/Liga F Starter (250k EUR, 15 NT caps)",
+      "Solid European Starter (120k EUR, 5 NT caps)",
+      "Rotation / Mid-League Signing (60k EUR, 0 NT caps)",
+      "Depth Signing (30k EUR, 0 NT caps)",
+      "College Rookie Tier 1 (Blue-Chip / MAC Hermann)",
+      "College Rookie Tier 2 (Power-4 Starter)",
+      "College Rookie Tier 3 (Depth / Mid-Major)"
+    ),
+    Pred_g96 = c(
+      predict_external_player_g96(500000, nt_caps = 40L, mv_bridge = off_res$mv_bridge, params = off_res$params),
+      predict_external_player_g96(250000, nt_caps = 15L, mv_bridge = off_res$mv_bridge, params = off_res$params),
+      predict_external_player_g96(120000, nt_caps =  5L, mv_bridge = off_res$mv_bridge, params = off_res$params),
+      predict_external_player_g96( 60000, nt_caps =  0L, mv_bridge = off_res$mv_bridge, params = off_res$params),
+      predict_external_player_g96( 30000, nt_caps =  0L, mv_bridge = off_res$mv_bridge, params = off_res$params),
+      unname(off_res$params$rookie_tier_g96["1"]),
+      unname(off_res$params$rookie_tier_g96["2"]),
+      unname(off_res$params$rookie_tier_g96["3"])
+    )
+  ) |>
+    mutate(
+      Season_g_at_2200m  = round(Pred_g96 * (2200 / 96), 2),
+      Est_FWD_Off_Elo    = round(Season_g_at_2200m * 0.85 * off_res$params$elo_per_squad_O, 1),
+      Est_CB_Def_Elo     = round(Season_g_at_2200m * 0.75 * off_res$params$elo_per_squad_D, 1)
+    )
+
+  sheets <- list(
+    Team_Summary  = team_sheet,
+    Depth_Charts  = off_res$depth_charts,
+    Applied_Moves = if (nrow(off_res$applied_moves) > 0) off_res$applied_moves else tibble(Note = "No moves applied"),
+    MV_Bridge_Ref = mv_ref
+  )
+  write.xlsx(sheets, out_path)
+  message(sprintf("      Exported offseason depth-chart workbook: %s", out_path))
+}
