@@ -356,7 +356,7 @@
         {
           label: "Largest Roster Boost",
           value: `<img src="${esc(biggestGain.logo)}" alt="" /><span>${esc(biggestGain.team)}</span>`,
-          sub: `<span class="mono delta-pos">${fmtNum(biggestGain.roster_adj, 1, true)}</span> Elo pts from squad &amp; net upgrade`,
+          sub: `<span class="mono delta-pos">${fmtNum(biggestGain.roster_adj, 1, true)}</span> Elo pts (Talent-Anchor + IncCF)`,
         },
         {
           label: "League Talent Continuity",
@@ -579,9 +579,20 @@
           const adjCls = t.roster_adj > 0.05 ? "delta-pos" : t.roster_adj < -0.05 ? "delta-neg" : "delta-flat";
           const retPct = Math.max(0, Math.min(100, (t.continuity_pct ?? 0) * 100));
           const rawRetTxt = t.raw_continuity_pct != null ? fmtPct(t.raw_continuity_pct, 0) : fmtPct(t.continuity_pct, 0);
-          const contTip = `Elo-Aligned Continuity: ${fmtPct(t.continuity_pct, 1)} | Raw Ret. Min: ${rawRetTxt} | Reversion: ${fmtPct(t.reversion_rate, 1)}`;
-          const adjTip = t.net_goals != null
-            ? `Squad + Net Upgrade Adj: ${fmtNum(t.roster_adj, 2, true)} | YoY Net Roster Change: ${fmtNum(t.net_goals, 2, true)} g+`
+          const revTxt =
+            t.reversion_rate_O != null && t.reversion_rate_D != null
+              ? `Off ${fmtPct(t.reversion_rate_O, 1)} / Def ${fmtPct(t.reversion_rate_D, 1)}`
+              : fmtPct(t.reversion_rate, 1);
+          const contTip = `Elo-Aligned Continuity: ${fmtPct(t.continuity_pct, 1)} | Raw Ret. Min: ${rawRetTxt} | Reversion: ${revTxt}`;
+          const adjParts = [];
+          if (t.anchor_disp != null && t.inc_disp != null) {
+            adjParts.push(`Anchor: ${fmtNum(t.anchor_disp, 2, true)} | IncCF: ${fmtNum(t.inc_disp, 2, true)}`);
+          }
+          if (t.net_goals != null) {
+            adjParts.push(`Counterfactual Net: ${fmtNum(t.net_goals, 2, true)} g+`);
+          }
+          const adjTip = adjParts.length
+            ? `Talent-Anchor + IncCF Lift: ${fmtNum(t.roster_adj, 2, true)} (${adjParts.join(" · ")})`
             : `Roster Adj: ${fmtNum(t.roster_adj, 2, true)}`;
           return `
             <tr class="${clickCls} ${isCut ? "cutline-row" : ""}" data-club="${esc(t.team)}">
@@ -639,7 +650,7 @@
 
     document.getElementById("rankings-footnote").innerHTML =
       bundle.mode === "preseason"
-        ? `<span>Ratings centered at 100.0 league mean. Elo-aligned talent continuity reversion + 3-year ASA g+ squad &amp; net upgrade adjustments.</span>${footnoteRight}`
+        ? `<span>Ratings centered at 100.0 league mean. Bayesian Talent-Anchor reversion (O/D) + counterfactual incremental (IncCF) ASA g+ adjustments.</span>${footnoteRight}`
         : `<span>90% xG / 10% Real Goals Elo · Symmetric HFA (30.0) · Dixon-Coles (&rho; = +0.08) · 10,000 simulations.</span>${footnoteRight}`;
   }
 
@@ -1108,6 +1119,8 @@
       </div>
     `;
 
+    const revO = mp.base_reversion_O ?? mp.season_reversion ?? 0.50;
+    const revD = mp.base_reversion_D ?? mp.season_reversion ?? 0.30;
     const paramRows = [
       ["home_field", `${mp.home_field.toFixed(1)} (sym.)`, "Symmetric +15 Home / -15 Away Elo adjustment"],
       ["avg_goals", `${mp.avg_goals.toFixed(2)}`, "Baseline NWSL expected goals per club per match"],
@@ -1115,9 +1128,9 @@
       ["xg_weight / real_weight", `${(mp.xg_weight * 100).toFixed(0)}% / ${(mp.real_weight * 100).toFixed(0)}%`, "Blended rating composition"],
       ["resid_cap", `±${mp.resid_cap.toFixed(1)} goals`, "Winsorizes extreme blowout residuals"],
       ["dc_rho", `+${mp.dc_rho.toFixed(2)}`, "Dixon-Coles low-score correlation parameter"],
-      ["season_reversion", `${(mp.season_reversion * 100).toFixed(0)}% base (slope ${(mp.cont_slope ?? 0.75).toFixed(2)})`, "Scaled dynamically by Elo-aligned talent continuity"],
-      ["elo_per_squad_O / D", `${mp.elo_per_squad_O.toFixed(1)} / ${mp.elo_per_squad_D.toFixed(1)}`, "Projected depth-chart g+ level to Elo conversion"],
-      ["elo_per_net_O / D", `${(mp.elo_per_net_O ?? 1.5).toFixed(1)} / ${(mp.elo_per_net_D ?? 0.75).toFixed(2)}`, "Year-over-year net roster g+ upgrade credit"],
+      ["base_reversion_O / D", `${(revO * 100).toFixed(0)}% / ${(revD * 100).toFixed(0)}% (slope ${(mp.cont_slope ?? 0.75).toFixed(2)})`, "Separate O/D reversion toward Talent-Anchor by Elo-aligned continuity"],
+      ["anchor_O / D", `${(mp.anchor_O ?? 7.0).toFixed(1)} / ${(mp.anchor_D ?? 4.5).toFixed(1)}`, "Talent-Anchor prior Elo scale per centered Squad_O / Squad_D (convex blend)"],
+      ["elo_per_inc_O / D", `${(mp.elo_per_inc_O ?? 2.5).toFixed(1)} / ${(mp.elo_per_inc_D ?? 1.5).toFixed(1)}`, "Counterfactual incremental g+ boost (new signings, SEI returns, increased min)"],
     ];
 
     document.getElementById("params-tbody").innerHTML = paramRows
@@ -1173,15 +1186,23 @@
     const adjCls = (club.roster_adj ?? 0) > 0.05 ? "delta-pos" : (club.roster_adj ?? 0) < -0.05 ? "delta-neg" : "delta-flat";
 
     const rawRetStr = club.raw_continuity_pct != null ? ` · raw ${fmtPct(club.raw_continuity_pct, 0)}` : "";
-    const netStr = club.net_goals != null ? ` (${fmtNum(club.net_goals, 1, true)} net g+)` : "";
+    const revTip =
+      club.reversion_rate_O != null && club.reversion_rate_D != null
+        ? `Off ${fmtPct(club.reversion_rate_O, 1)} / Def ${fmtPct(club.reversion_rate_D, 1)} toward Talent-Anchor prior`
+        : `Reversion: ${fmtPct(club.reversion_rate, 1)}`;
+    const adjBreak =
+      club.anchor_disp != null && club.inc_disp != null
+        ? `Anchor ${fmtNum(club.anchor_disp, 2, true)} + IncCF ${fmtNum(club.inc_disp, 2, true)}`
+        : "Talent-Anchor + IncCF";
+    const netStr = club.net_goals != null ? ` (${fmtNum(club.net_goals, 1, true)} net CF g+)` : "";
     const contTip = `Elo-aligned talent continuity (${club.end_disp >= 100 ? "positive talent > -0.025 g+/96" : "sub-par drag < +0.025 g+/96"}${rawRetStr})`;
 
     const kpisHtml = `
       <div class="drawer-kpis">
         <div class="drawer-kpi"><div class="drawer-kpi-k">End 2026</div><div class="drawer-kpi-v">${fmtNum(club.end_disp, 1)}</div></div>
         <div class="drawer-kpi" title="${esc(contTip)}"><div class="drawer-kpi-k">Talent Cont.</div><div class="drawer-kpi-v">${fmtPct(club.continuity_pct, 0)}</div></div>
-        <div class="drawer-kpi"><div class="drawer-kpi-k">Reversion</div><div class="drawer-kpi-v">${fmtPct(club.reversion_rate, 0)}</div></div>
-        <div class="drawer-kpi" title="Squad + YoY Net Upgrade${esc(netStr)}"><div class="drawer-kpi-k">Roster Adj</div><div class="drawer-kpi-v ${adjCls}">${fmtNum(club.roster_adj, 1, true)}</div></div>
+        <div class="drawer-kpi" title="${esc(revTip)}"><div class="drawer-kpi-k">Reversion</div><div class="drawer-kpi-v">${fmtPct(club.reversion_rate, 0)}</div></div>
+        <div class="drawer-kpi" title="${esc(adjBreak + netStr)}"><div class="drawer-kpi-k">Roster Adj</div><div class="drawer-kpi-v ${adjCls}">${fmtNum(club.roster_adj, 1, true)}</div></div>
       </div>`;
 
     const pillsHtml = `<div class="pos-pills">${groups

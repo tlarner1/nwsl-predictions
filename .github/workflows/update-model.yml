@@ -12,6 +12,7 @@ on:
       - "model/2027_Projected_Depth_Charts.xlsx"
       - "model/nwsl_prediction_model.R"
       - "model/nwsl_offseason_module.R"
+      - "model/export_web_json.R"
       - "model/test_depth_chart_overrides.R"
       - "model/scrape_offseason_moves.py"
       - "model/update_moves_sheet.py"

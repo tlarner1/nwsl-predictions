@@ -248,24 +248,33 @@
               Poisson period (E[G]/3) followed by a 50/50 penalty shootout.
             </p>
 
-            <h3>3. 3-Year ASA g+ Depth-Chart Offseason Module</h3>
+            <h3>3. Bayesian Talent-Anchor &amp; Counterfactual Incremental g+ Offseason Module</h3>
             <p>
-              Between seasons, clubs revert toward 1000 using <strong>Elo-Aligned Talent Continuity</strong>
-              (<strong>r_i = 0.25 + 0.75 &times; (mean_aligned &minus; aligned_i)</strong>, clamped to 10%&ndash;60%).
+              Between seasons, instead of reverting blindly toward 100.0 and adding squad g+ on top (which double-counts
+              returning stars), each club blends its prior-season Elo toward a <strong>3-year ASA g+ Talent-Anchor
+              Prior</strong> using <strong>Elo-Aligned Talent Continuity</strong> with separate Offensive and Defensive
+              reversion speeds (<strong>r_O = 0.50</strong>, <strong>r_D = 0.30</strong> base; slope <strong>0.75</strong>,
+              clamped to 10%&ndash;65%):
+            </p>
+            <div class="formula-block">
+              Pre_O = (1 &minus; r_O) &times; End_O + r_O &times; (1000 + 7.0 &times; cSquad_O) + 2.5 &times; cIncCF_O<br />
+              Pre_D = (1 &minus; r_D) &times; End_D + r_D &times; (1000 + 4.5 &times; cSquad_D) + 1.5 &times; cIncCF_D
+            </div>
+            <p>
               Clubs ending <strong>&ge; 100.0</strong> weight returning minutes by positive talent above replacement
-              (<code>g+/96 &gt; &minus;0.025</code>), so shedding bad players does not penalize them while losing stars
+              (<code>g+/96 &gt; &minus;0.025</code>), so shedding weak players does not penalize them while losing stars
               increases reversion; clubs ending <strong>&lt; 100.0</strong> weight returning minutes by sub-par drag
-              (<code>g+/96 &lt; +0.025</code>), so cleaning house of weak minutes speeds up upward reversion toward
-              league average while losing a star does not grant an unearned bounce.
+              (<code>g+/96 &lt; +0.025</code>), so cleaning house speeds up upward blending toward their new roster prior.
             </p>
             <p>
-              Clubs then receive zero-centered offensive (<strong>+3.5 &times; Squad_O + 1.5 &times; Net_O</strong>) and
-              defensive (<strong>+1.5 &times; Squad_D + 0.75 &times; Net_D</strong>) Elo adjustments from projected
-              position-group depth charts (GK 2,700 &middot; CB 5,400 &middot; FB 5,400 &middot; MID 8,100 &middot; FWD 8,100 min),
-              combining projected squad strength with year-over-year net roster upgrades. All current NWSL players are
-              valued 100% on 3-year recency-weighted (55% / 30% / 15%), position-equalized, Empirical-Bayes shrunk ASA
-              <strong>goals added (g+)</strong>; external transfers use a Soccerdonna Market Value &rarr; g+ bridge fit on
-              non-CB NWSL players, and college signings receive 3-tier empirical Year-1 rookie priors.
+              The incremental boost (<strong>IncCF</strong>) prices strictly <strong>new signings, SEI returns, and
+              returning players with projected minute increases</strong> relative to an unmodified matched-allocator
+              prior-season baseline (strictly 0.0 when a roster is unchanged). Depth charts allocate fixed position-group
+              budgets (GK 2,700 &middot; CB 5,400 &middot; FB 5,400 &middot; MID 8,100 &middot; FWD 8,100 min). All
+              NWSL players are valued 100% on 3-year recency-weighted (55% / 30% / 15%), position-equalized,
+              Empirical-Bayes shrunk ASA <strong>goals added (g+)</strong>; external transfers use a Soccerdonna Market
+              Value &rarr; g+ bridge fit on non-CB NWSL players, and college signings receive 3-tier empirical Year-1
+              rookie priors.
             </p>
           </div>
         </article>

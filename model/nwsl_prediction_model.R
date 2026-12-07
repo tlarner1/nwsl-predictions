@@ -520,8 +520,9 @@ compute_elo_ratings <- function(games_xg, active_teams, cfg) {
   rev_w      <- cfg$season_reversion
   keep_w     <- 1 - rev_w
 
-  # Helper for applying a season transition (with optional continuity-weighted reversion + roster adjustments)
+  # Helper for applying a season transition (with optional Talent-Anchor + IncCF reversion & roster adjustments)
   apply_season_transition <- function(target_s) {
+    resolved_adj <- NULL
     if (target_s == cfg$season && !is.null(cfg$offseason_adjustments) && nrow(cfg$offseason_adjustments) > 0) {
       adj <- cfg$offseason_adjustments
       # Snapshot end-of-(season-1) blended Elo right before offseason reversion & roster adjustments
@@ -532,27 +533,37 @@ compute_elo_ratings <- function(games_xg, active_teams, cfg) {
         end_bElo = 0.5 * (end_bO + end_bD)
       )
 
-      # Resolve Elo-Aligned Talent Continuity & reversion rate using end_prev_snap when available
+      # Resolve Elo-Aligned Talent Continuity, O/D reversion rates & Talent-Anchor + IncCF d_O_Elo/d_D_Elo
       if (all(c("pos_continuity_pct", "neg_continuity_pct", "raw_continuity_pct") %in% names(adj))) {
         if (exists("apply_aligned_reversion", mode = "function")) {
-          off_params <- if (exists("OFFSEASON_DEFAULTS")) OFFSEASON_DEFAULTS else list(base_reversion = rev_w, cont_slope = 0.75)
+          off_params <- if (exists("OFFSEASON_DEFAULTS")) OFFSEASON_DEFAULTS else list(base_reversion_O = 0.50, base_reversion_D = 0.30, cont_slope = 0.75)
           adj <- apply_aligned_reversion(adj, end_prev_elo = end_prev_snap, params = off_params)
         }
       }
+      resolved_adj <- adj
 
-      # Per-team continuity-weighted reversion if provided; fallback to cfg$season_reversion
-      rev_vec <- setNames(rep(rev_w, length(all_teams)), all_teams)
-      if ("reversion_rate" %in% names(adj)) {
+      # Per-team O/D continuity-weighted reversion if provided; fallback to reversion_rate or cfg$season_reversion
+      rev_O_vec <- setNames(rep(rev_w, length(all_teams)), all_teams)
+      rev_D_vec <- setNames(rep(rev_w, length(all_teams)), all_teams)
+      has_rev_O <- "reversion_rate_O" %in% names(adj)
+      has_rev_D <- "reversion_rate_D" %in% names(adj)
+      has_rev   <- "reversion_rate" %in% names(adj)
+
+      if (has_rev_O || has_rev_D || has_rev) {
         for (r in seq_len(nrow(adj))) {
           tm <- standardize_team_name(adj$Team[r])
-          rv <- adj$reversion_rate[r]
-          if (tm %in% all_teams && !is.na(rv)) rev_vec[tm] <- rv
+          if (tm %in% all_teams) {
+            rvO <- if (has_rev_O && !is.na(adj$reversion_rate_O[r])) adj$reversion_rate_O[r] else if (has_rev && !is.na(adj$reversion_rate[r])) adj$reversion_rate[r] else NA_real_
+            rvD <- if (has_rev_D && !is.na(adj$reversion_rate_D[r])) adj$reversion_rate_D[r] else if (has_rev && !is.na(adj$reversion_rate[r])) adj$reversion_rate[r] else NA_real_
+            if (!is.na(rvO)) rev_O_vec[tm] <- rvO
+            if (!is.na(rvD)) rev_D_vec[tm] <- rvD
+          }
         }
       }
-      rO <<- rO * (1 - rev_vec) + 1000 * rev_vec
-      rD <<- rD * (1 - rev_vec) + 1000 * rev_vec
-      xO <<- xO * (1 - rev_vec) + 1000 * rev_vec
-      xD <<- xD * (1 - rev_vec) + 1000 * rev_vec
+      rO <<- rO * (1 - rev_O_vec) + 1000 * rev_O_vec
+      xO <<- xO * (1 - rev_O_vec) + 1000 * rev_O_vec
+      rD <<- rD * (1 - rev_D_vec) + 1000 * rev_D_vec
+      xD <<- xD * (1 - rev_D_vec) + 1000 * rev_D_vec
     } else {
       if (target_s == cfg$season) {
         end_prev_snap <<- tibble(
@@ -579,14 +590,13 @@ compute_elo_ratings <- function(games_xg, active_teams, cfg) {
       }
     }
 
-    # Apply offseason roster adjustments (d_O_Elo, d_D_Elo) when entering target season
-    if (target_s == cfg$season && !is.null(cfg$offseason_adjustments) && nrow(cfg$offseason_adjustments) > 0) {
-      adj <- cfg$offseason_adjustments
-      for (r in seq_len(nrow(adj))) {
-        tm <- standardize_team_name(adj$Team[r])
+    # Apply resolved offseason roster adjustments (Talent-Anchor lift + IncCF) when entering target season
+    if (target_s == cfg$season && !is.null(resolved_adj) && nrow(resolved_adj) > 0) {
+      for (r in seq_len(nrow(resolved_adj))) {
+        tm <- standardize_team_name(resolved_adj$Team[r])
         if (tm %in% all_teams) {
-          dO <- if ("d_O_Elo" %in% names(adj) && !is.na(adj$d_O_Elo[r])) adj$d_O_Elo[r] else 0
-          dD <- if ("d_D_Elo" %in% names(adj) && !is.na(adj$d_D_Elo[r])) adj$d_D_Elo[r] else 0
+          dO <- if ("d_O_Elo" %in% names(resolved_adj) && !is.na(resolved_adj$d_O_Elo[r])) resolved_adj$d_O_Elo[r] else 0
+          dD <- if ("d_D_Elo" %in% names(resolved_adj) && !is.na(resolved_adj$d_D_Elo[r])) resolved_adj$d_D_Elo[r] else 0
           rO[tm] <<- rO[tm] + dO; xO[tm] <<- xO[tm] + dO
           rD[tm] <<- rD[tm] + dD; xD[tm] <<- xD[tm] + dD
         }
@@ -1715,7 +1725,7 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
     gt() |>
     tab_header(
       title    = md(sprintf("**%d NWSL Preseason Power Rankings**", cfg$season)),
-      subtitle = sprintf("Elo-Aligned Continuity Reversion + 3-Year ASA g+ Depth Charts | As of %s", format_human_date(as_of_date))
+      subtitle = sprintf("Bayesian Talent-Anchor Reversion + Counterfactual Incremental ASA g+ | As of %s", format_human_date(as_of_date))
     ) |>
     gt_img_rows(columns = logo_src, img_source = if (use_local) "local" else "web", height = 26) |>
     fmt_number(columns = c(end_disp, off_disp, def_disp, ovr_disp), decimals = 1) |>
@@ -1751,7 +1761,10 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
     ) |>
     gt_theme_538(quiet = TRUE)
 
-  gtsave(gt_tbl, file.path(out_dir, sprintf("%d_Preseason_Rankings_Table.png", cfg$season)), vwidth = 1100)
+  tryCatch(
+    gtsave(gt_tbl, file.path(out_dir, sprintf("%d_Preseason_Rankings_Table.png", cfg$season)), vwidth = 1100),
+    error = function(e) warning(sprintf("Skipping Preseason PNG table render (Chrome/webshot2 error): %s", e$message))
+  )
 }
 
 run_preseason_mode <- function(rnk, off_res, team_info, cfg, as_of_date, out_dir) {
@@ -1768,8 +1781,12 @@ run_preseason_mode <- function(rnk, off_res, team_info, cfg, as_of_date, out_dir
         off_res$team_adjustments |>
           select(Team, any_of(c("continuity_pct", "raw_continuity_pct", "pos_continuity_pct",
                                 "neg_continuity_pct", "reversion_rate",
-                                "prev_squad_O", "prev_squad_D", "squad_O", "squad_D",
-                                "net_O_goals", "net_D_goals", "d_O_Elo", "d_D_Elo"))),
+                                "reversion_rate_O", "reversion_rate_D",
+                                "prev_squad_O", "prev_squad_D", "prev_alloc_O", "prev_alloc_D",
+                                "squad_O", "squad_D", "net_O_goals", "net_D_goals",
+                                "inc_cf_O", "inc_cf_D", "prior_O_Elo", "prior_D_Elo",
+                                "anchor_O_Elo", "anchor_D_Elo", "inc_O_Elo", "inc_D_Elo",
+                                "d_O_Elo", "d_D_Elo"))),
         by = "Team"
       )
   } else {
@@ -1777,7 +1794,10 @@ run_preseason_mode <- function(rnk, off_res, team_info, cfg, as_of_date, out_dir
       mutate(continuity_pct = NA_real_, raw_continuity_pct = NA_real_,
              pos_continuity_pct = NA_real_, neg_continuity_pct = NA_real_,
              reversion_rate = cfg$season_reversion,
+             reversion_rate_O = cfg$season_reversion, reversion_rate_D = cfg$season_reversion,
              squad_O = 0, squad_D = 0, net_O_goals = 0, net_D_goals = 0,
+             inc_cf_O = 0, inc_cf_D = 0, prior_O_Elo = 1000, prior_D_Elo = 1000,
+             anchor_O_Elo = 0, anchor_D_Elo = 0, inc_O_Elo = 0, inc_D_Elo = 0,
              d_O_Elo = 0, d_D_Elo = 0)
   }
 

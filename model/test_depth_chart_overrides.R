@@ -163,10 +163,42 @@ assert_true(r_map[["Good Shed Bad"]] < r_map[["Good Lost Star"]],
             "Good club shedding bad player must revert LESS than good club losing star")
 assert_true(r_map[["Bad Shed Bad"]] > r_map[["Bad Lost Star"]],
             "Bad club dumping bad players must revert MORE toward 1000 than bad club keeping bad players")
-message(sprintf("  Verified aligned continuity: GoodShedBad=%.0f%% (rev=%.1f%%), GoodLostStar=%.0f%% (rev=%.1f%%), BadShedBad=%.0f%% (rev=%.1f%%), BadLostStar=%.0f%% (rev=%.1f%%)",
-                c_map[["Good Shed Bad"]]*100, r_map[["Good Shed Bad"]]*100,
-                c_map[["Good Lost Star"]]*100, r_map[["Good Lost Star"]]*100,
-                c_map[["Bad Shed Bad"]]*100, r_map[["Bad Shed Bad"]]*100,
-                c_map[["Bad Lost Star"]]*100, r_map[["Bad Lost Star"]]*100))
+assert_true(all(aligned_res$reversion_rate_O >= aligned_res$reversion_rate_D),
+            "Offensive reversion rate must be >= defensive reversion rate")
+message(sprintf("  Verified aligned continuity: GoodShedBad=%.0f%% (revO=%.1f%%/revD=%.1f%%), GoodLostStar=%.0f%% (revO=%.1f%%/revD=%.1f%%), BadShedBad=%.0f%% (revO=%.1f%%/revD=%.1f%%), BadLostStar=%.0f%% (revO=%.1f%%/revD=%.1f%%)",
+                c_map[["Good Shed Bad"]]*100, aligned_res$reversion_rate_O[1]*100, aligned_res$reversion_rate_D[1]*100,
+                c_map[["Good Lost Star"]]*100, aligned_res$reversion_rate_O[2]*100, aligned_res$reversion_rate_D[2]*100,
+                c_map[["Bad Shed Bad"]]*100, aligned_res$reversion_rate_O[3]*100, aligned_res$reversion_rate_D[3]*100,
+                c_map[["Bad Lost Star"]]*100, aligned_res$reversion_rate_O[4]*100, aligned_res$reversion_rate_D[4]*100))
 
-message("ALL DEPTH-CHART OVERRIDE & ALIGNED CONTINUITY TESTS PASSED!")
+message("=== [Test 6] Bayesian Talent-Anchor Non-Double-Counting Invariant ===")
+# If a club's End Elo already matches its Talent-Anchor Prior and IncCF == 0,
+# then Pre Elo must equal End Elo exactly (zero double-counting of returning stars!).
+anchor_mock <- mock_adj |>
+  mutate(
+    prior_O_Elo = c(1050, 1020, 990, 960),
+    prior_D_Elo = c(1030, 1010, 995, 970),
+    inc_O_Elo   = c(0, 0, 5, -2),
+    inc_D_Elo   = c(0, 0, 3, -1),
+    d_O_Elo     = inc_O_Elo,
+    d_D_Elo     = inc_D_Elo
+  )
+anchor_elo <- tibble(
+  Team     = c("Good Shed Bad", "Good Lost Star", "Bad Shed Bad", "Bad Lost Star"),
+  end_bO   = c(1050, 1050, 920, 960),
+  end_bD   = c(1030, 1030, 920, 970),
+  end_bElo = c(1040, 1040, 920, 965)
+)
+res_anc <- apply_aligned_reversion(anchor_mock, end_prev_elo = anchor_elo, params = OFFSEASON_DEFAULTS) |>
+  left_join(anchor_elo, by = "Team") |>
+  mutate(
+    pre_bO = end_bO * (1 - reversion_rate_O) + 1000 * reversion_rate_O + d_O_Elo,
+    pre_bD = end_bD * (1 - reversion_rate_D) + 1000 * reversion_rate_D + d_D_Elo
+  )
+assert_near(res_anc$pre_bO[1], 1050, 1e-6, "Matching End_O == Prior_O with IncCF=0 must not double-count")
+assert_near(res_anc$pre_bD[1], 1030, 1e-6, "Matching End_D == Prior_D with IncCF=0 must not double-count")
+assert_near(res_anc$pre_bO[3], 920 * (1 - res_anc$reversion_rate_O[3]) + 990 * res_anc$reversion_rate_O[3] + 5, 1e-6,
+            "Rebuilder blends toward new Prior_O + IncCF boost")
+message("  Verified Talent-Anchor convex blend & IncCF reconciliation!")
+
+message("ALL DEPTH-CHART OVERRIDE, ALIGNED CONTINUITY & TALENT-ANCHOR TESTS PASSED!")

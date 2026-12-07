@@ -85,41 +85,62 @@ build_season_bundle <- function(season, dir_path) {
     if (!("raw_continuity_pct" %in% names(pre_raw))) pre_raw$raw_continuity_pct <- pre_raw$continuity_pct
     if (!("pos_continuity_pct" %in% names(pre_raw))) pre_raw$pos_continuity_pct <- pre_raw$continuity_pct
     if (!("neg_continuity_pct" %in% names(pre_raw))) pre_raw$neg_continuity_pct <- pre_raw$continuity_pct
+    if (!("reversion_rate_O" %in% names(pre_raw)))   pre_raw$reversion_rate_O   <- pre_raw$reversion_rate
+    if (!("reversion_rate_D" %in% names(pre_raw)))   pre_raw$reversion_rate_D   <- pre_raw$reversion_rate
     if (!("net_O_goals" %in% names(pre_raw)))        pre_raw$net_O_goals        <- NA_real_
     if (!("net_D_goals" %in% names(pre_raw)))        pre_raw$net_D_goals        <- NA_real_
+    if (!("inc_cf_O" %in% names(pre_raw)))           pre_raw$inc_cf_O           <- NA_real_
+    if (!("inc_cf_D" %in% names(pre_raw)))           pre_raw$inc_cf_D           <- NA_real_
+    if (!("prior_O_Elo" %in% names(pre_raw)))        pre_raw$prior_O_Elo        <- NA_real_
+    if (!("prior_D_Elo" %in% names(pre_raw)))        pre_raw$prior_D_Elo        <- NA_real_
+    if (!("anchor_O_Elo" %in% names(pre_raw)))       pre_raw$anchor_O_Elo       <- NA_real_
+    if (!("anchor_D_Elo" %in% names(pre_raw)))       pre_raw$anchor_D_Elo       <- NA_real_
+    if (!("inc_O_Elo" %in% names(pre_raw)))          pre_raw$inc_O_Elo          <- NA_real_
+    if (!("inc_D_Elo" %in% names(pre_raw)))          pre_raw$inc_D_Elo          <- NA_real_
 
     pre_df <- pre_raw |>
       arrange(desc(b_Elo)) |>
       mutate(
-        rank       = row_number(),
-        slug       = slugify_team(Team),
-        logo       = paste0("assets/logos/", slug, ".png"),
-        end_disp   = round(end_bElo / 10, 1),
-        off_disp   = round(O_Elo_Disp, 1),
-        def_disp   = round(D_Elo_Disp, 1),
-        ovr_disp   = round(0.5 * (O_Elo_Disp + D_Elo_Disp), 1),
-        roster_adj = round(0.5 * (coalesce(d_O_Elo, 0) + coalesce(d_D_Elo, 0)) / 10, 2),
-        d_O_disp   = round(coalesce(d_O_Elo, 0) / 10, 2),
-        d_D_disp   = round(coalesce(d_D_Elo, 0) / 10, 2),
-        net_O_goals = round(net_O_goals, 2),
-        net_D_goals = round(net_D_goals, 2),
-        net_goals   = round(coalesce(net_O_goals, 0) + coalesce(net_D_goals, 0), 2),
-        bO_Elo     = round(bO_Elo, 2),
-        bD_Elo     = round(bD_Elo, 2),
-        b_Elo      = round(b_Elo, 2),
-        xO_Elo     = round(xO_Elo, 2),
-        xD_Elo     = round(xD_Elo, 2),
-        rO_Elo     = round(rO_Elo, 2),
-        rD_Elo     = round(rD_Elo, 2),
+        rank        = row_number(),
+        slug        = slugify_team(Team),
+        logo        = paste0("assets/logos/", slug, ".png"),
+        end_disp    = round(end_bElo / 10, 1),
+        off_disp    = round(O_Elo_Disp, 1),
+        def_disp    = round(D_Elo_Disp, 1),
+        ovr_disp    = round(0.5 * (O_Elo_Disp + D_Elo_Disp), 1),
+        roster_adj  = round(0.5 * (coalesce(d_O_Elo, 0) + coalesce(d_D_Elo, 0)) / 10, 2),
+        anchor_disp = round(0.5 * (coalesce(anchor_O_Elo, 0) + coalesce(anchor_D_Elo, 0)) / 10, 2),
+        inc_disp    = round(0.5 * (coalesce(inc_O_Elo, 0) + coalesce(inc_D_Elo, 0)) / 10, 2),
+        d_O_disp    = round(coalesce(d_O_Elo, 0) / 10, 2),
+        d_D_disp    = round(coalesce(d_D_Elo, 0) / 10, 2),
+        prior_O_disp = round(prior_O_Elo / 10, 1),
+        prior_D_disp = round(prior_D_Elo / 10, 1),
+        net_O_goals  = round(net_O_goals, 2),
+        net_D_goals  = round(net_D_goals, 2),
+        net_goals    = round(coalesce(net_O_goals, 0) + coalesce(net_D_goals, 0), 2),
+        inc_cf_O     = round(inc_cf_O, 2),
+        inc_cf_D     = round(inc_cf_D, 2),
+        inc_cf_goals = round(coalesce(inc_cf_O, 0) + coalesce(inc_cf_D, 0), 2),
+        bO_Elo      = round(bO_Elo, 2),
+        bD_Elo      = round(bD_Elo, 2),
+        b_Elo       = round(b_Elo, 2),
+        xO_Elo      = round(xO_Elo, 2),
+        xD_Elo      = round(xD_Elo, 2),
+        rO_Elo      = round(rO_Elo, 2),
+        rD_Elo      = round(rD_Elo, 2),
         continuity_pct     = round(continuity_pct, 4),
         raw_continuity_pct = round(raw_continuity_pct, 4),
         pos_continuity_pct = round(pos_continuity_pct, 4),
         neg_continuity_pct = round(neg_continuity_pct, 4),
-        reversion_rate     = round(reversion_rate, 4)
+        reversion_rate     = round(reversion_rate, 4),
+        reversion_rate_O   = round(reversion_rate_O, 4),
+        reversion_rate_D   = round(reversion_rate_D, 4)
       ) |>
       select(rank, team = Team, slug, logo, end_disp, continuity_pct, raw_continuity_pct,
-             pos_continuity_pct, neg_continuity_pct, reversion_rate,
-             roster_adj, d_O_disp, d_D_disp, net_O_goals, net_D_goals, net_goals,
+             pos_continuity_pct, neg_continuity_pct, reversion_rate, reversion_rate_O, reversion_rate_D,
+             roster_adj, anchor_disp, inc_disp, d_O_disp, d_D_disp,
+             prior_O_disp, prior_D_disp, net_O_goals, net_D_goals, net_goals,
+             inc_cf_O, inc_cf_D, inc_cf_goals,
              off_disp, def_disp, ovr_disp,
              bO_Elo, bD_Elo, b_Elo, xO_Elo, xD_Elo, rO_Elo, rD_Elo)
     teams_tbl <- pre_df
@@ -318,29 +339,35 @@ main <- function() {
       xg_weight        = 0.90,
       real_weight      = 0.10,
       dc_rho           = 0.08,
-      season_reversion = 0.25,
+      base_reversion_O = 0.50,
+      base_reversion_D = 0.30,
+      season_reversion = 0.40,
       cont_slope       = 0.75,
+      rev_min          = 0.10,
+      rev_max          = 0.65,
       cont_talent_band = 0.025,
-      elo_per_squad_O  = 3.50,
-      elo_per_squad_D  = 1.50,
-      elo_per_net_O    = 1.50,
-      elo_per_net_D    = 0.75,
+      anchor_O         = 7.00,
+      anchor_D         = 4.50,
+      elo_per_inc_O    = 2.50,
+      elo_per_inc_D    = 1.50,
       n_sims           = 10000L
     ),
     backtest_summary = list(
-      seasons       = "2022–2026 (5-fold LOSO-CV)",
-      n_matches     = 940L,
-      folds_beaten  = "4 of 5 seasons",
-      baseline_nll  = 2.9001,
-      upgraded_nll  = 2.8956,
-      baseline_rps  = 0.2165,
-      upgraded_rps  = 0.2158,
+      seasons         = "2022–2026 (Nested 5-fold LOSO-CV)",
+      n_matches       = 940L,
+      folds_beaten    = "5 of 5 seasons",
+      baseline_nll    = 2.8945,
+      upgraded_nll    = 2.8913,
+      baseline_rps    = 0.2160,
+      upgraded_rps    = 0.2150,
+      baseline_xg_mae = 0.5300,
+      upgraded_xg_mae = 0.5285,
       actual_draw_pct = 0.228,
-      model_draw_pct  = 0.228,
+      model_draw_pct  = 0.229,
       actual_home_g   = 1.476,
-      model_home_g    = 1.471,
+      model_home_g    = 1.464,
       actual_away_g   = 1.231,
-      model_away_g    = 1.239
+      model_away_g    = 1.235
     ),
     primary = primary,
     archive = archive
