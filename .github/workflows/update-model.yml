@@ -13,6 +13,8 @@ on:
       - "model/nwsl_prediction_model.R"
       - "model/nwsl_offseason_module.R"
       - "model/test_depth_chart_overrides.R"
+      - "model/scrape_offseason_moves.py"
+      - "model/update_moves_sheet.py"
   workflow_dispatch:
     inputs:
       season:
@@ -99,6 +101,19 @@ jobs:
             echo "DEPTH_CHART_URL secret not set; using committed model/2027_Projected_Depth_Charts.xlsx."
           fi
 
+      - name: Scrape latest NWSL offseason moves & merge into 2027_offseason_moves.xlsx
+        run: |
+          SEASON="${{ github.event.inputs.season || '2027' }}"
+          if [ -f "model/${SEASON}_offseason_moves.xlsx" ] && [ -f "model/scrape_offseason_moves.py" ]; then
+            python3 -m pip install --quiet --break-system-packages openpyxl beautifulsoup4
+            python3 model/scrape_offseason_moves.py --out /tmp/scraped_moves.json
+            python3 model/update_moves_sheet.py \
+              --xlsx "model/${SEASON}_offseason_moves.xlsx" \
+              --json /tmp/scraped_moves.json \
+              --asa model/asa_player_lookup.csv \
+              --csv "model/${SEASON}_offseason_moves.csv"
+          fi
+
       - name: Verify depth-chart status override ingestion & allocation
         run: |
           R_LIBS_USER=~/R/library Rscript model/test_depth_chart_overrides.R
@@ -124,13 +139,13 @@ jobs:
             --out-json=docs/data/model_data.json \
             --logos-dest=docs/assets/logos
 
-      - name: Commit & push updated website data
+      - name: Commit & push updated website data & scraped moves
         run: |
           git config user.name "NWSL Model Bot"
           git config user.email "actions@users.noreply.github.com"
-          git add docs/data/model_data.json docs/assets/logos/
+          git add docs/data/model_data.json docs/assets/logos/ model/2027_offseason_moves.xlsx model/2027_offseason_moves.csv
           if git diff --cached --quiet; then
-            echo "No website data changes to commit."
+            echo "No website or moves changes to commit."
           else
             git commit -m "chore: refresh NWSL model projections ($(date -u +'%Y-%m-%d %H:%M UTC'))"
             git push

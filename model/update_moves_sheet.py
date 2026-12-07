@@ -331,6 +331,23 @@ def main():
             skipped.append(f"{pname} ({mtype} {f_team or '-'} -> {t_team or '-'}): already present")
             continue
 
+        # Skip incoming move if player is already on to_team in 2026 ASA baseline (and not departed from to_team)
+        if mtype in {"COLLEGE", "INTL_TRANSFER", "NWSL_TRANSFER"} and asa_hit:
+            if str(asa_hit.get("last_season")) == "2026" and clean_club(asa_hit.get("last_team")) == t_team:
+                departed_to = any(
+                    norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE" and r["from_team"] == t_team
+                    for r in existing
+                )
+                if not departed_to:
+                    skipped.append(f"{pname} ({mtype} -> {t_team}): already on {t_team} 2026 ASA baseline")
+                    continue
+
+        # Skip NWSL_TRANSFER if player already has a DEPARTURE from to_team (e.g. mid-season trade who later became FA)
+        if mtype == "NWSL_TRANSFER":
+            if any(norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE" and r["from_team"] == t_team for r in existing):
+                skipped.append(f"{pname} (NWSL_TRANSFER -> {t_team}): already departed {t_team}")
+                continue
+
         # Upgrade existing DEPARTURE -> NWSL_TRANSFER
         if mtype == "NWSL_TRANSFER":
             upgraded_row = False
