@@ -99,37 +99,37 @@
   function scaleHeat(val, min, max, palette = "blue") {
     const t = max > min ? Math.max(0, Math.min(1, (val - min) / (max - min))) : 0.5;
     let bg;
-    let text = "#0F223A";
+    let text = "#14171A";
 
-    if (palette === "yellow") {
+    if (palette === "amber" || palette === "yellow") {
       bg = t < 0.5
-        ? lerpColor("#FFFDF5", "#FEF08A", t * 2)
-        : lerpColor("#FEF08A", "#F2B705", (t - 0.5) * 2);
-      text = "#0F223A";
-    } else if (palette === "prob-yellow") {
+        ? lerpColor("#FFFFFF", "#FCD98D", t * 2)
+        : lerpColor("#FCD98D", "#C85A17", (t - 0.5) * 2);
+      text = t > 0.80 ? "#FFFFFF" : "#14171A";
+    } else if (palette === "prob-amber" || palette === "prob-yellow") {
       bg = t <= 0.0005
         ? "#FFFFFF"
         : t < 0.5
-        ? lerpColor("#FFFDF2", "#FDE68A", t * 2)
-        : lerpColor("#FDE68A", "#F2B705", (t - 0.5) * 2);
-      text = "#0F223A";
+        ? lerpColor("#FFFFFF", "#FCD98D", t * 2)
+        : lerpColor("#FCD98D", "#C85A17", (t - 0.5) * 2);
+      text = t > 0.80 ? "#FFFFFF" : "#14171A";
     } else if (palette === "blue-soft") {
       bg = t < 0.5
-        ? lerpColor("#F8FBFF", "#D2E5FA", t * 2)
-        : lerpColor("#D2E5FA", "#5B9BE6", (t - 0.5) * 2);
-      text = t > 0.86 ? "#FFFFFF" : "#0F223A";
+        ? lerpColor("#FFFFFF", "#D4E6F2", t * 2)
+        : lerpColor("#D4E6F2", "#74A9CF", (t - 0.5) * 2);
+      text = "#14171A";
     } else if (palette === "prob-blue") {
       bg = t <= 0.0005
         ? "#FFFFFF"
         : t < 0.5
-        ? lerpColor("#F2F7FE", "#93C5FD", t * 2)
-        : lerpColor("#93C5FD", "#1A56A0", (t - 0.5) * 2);
-      text = t > 0.65 ? "#FFFFFF" : "#0F223A";
+        ? lerpColor("#FFFFFF", "#9ECAE1", t * 2)
+        : lerpColor("#9ECAE1", "#1B5E9E", (t - 0.5) * 2);
+      text = t > 0.68 ? "#FFFFFF" : "#14171A";
     } else {
       bg = t < 0.5
-        ? lerpColor("#F3F8FE", "#93C5FD", t * 2)
-        : lerpColor("#93C5FD", "#1A56A0", (t - 0.5) * 2);
-      text = t > 0.65 ? "#FFFFFF" : "#0F223A";
+        ? lerpColor("#FFFFFF", "#9ECAE1", t * 2)
+        : lerpColor("#9ECAE1", "#1B5E9E", (t - 0.5) * 2);
+      text = t > 0.68 ? "#FFFFFF" : "#14171A";
     }
     return `background:${bg};color:${text};`;
   }
@@ -738,36 +738,35 @@
     let html = "";
 
     // Subtle quadrant backgrounds
-    html += `<rect x="${cxAvg}" y="${pad.top}" width="${pad.left + plotW - cxAvg}" height="${cyAvg - pad.top}" fill="#EBF4FF" />`;
-    html += `<rect x="${pad.left}" y="${pad.top}" width="${cxAvg - pad.left}" height="${cyAvg - pad.top}" fill="#FFFDF3" />`;
+    html += `<rect x="${cxAvg}" y="${pad.top}" width="${pad.left + plotW - cxAvg}" height="${cyAvg - pad.top}" fill="#EEF4F9" />`;
     html += `<rect x="${pad.left}" y="${cyAvg}" width="${cxAvg - pad.left}" height="${pad.top + plotH - cyAvg}" fill="#FDF2F2" />`;
 
     // Gridlines
     for (let x = Math.ceil(minX); x <= Math.floor(maxX); x += 2) {
       const px = sx(x);
-      html += `<line x1="${px}" y1="${pad.top}" x2="${px}" y2="${pad.top + plotH}" stroke="#E3ECF5" stroke-width="1" />`;
-      html += `<text x="${px}" y="${pad.top + plotH + 20}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#5A6E85">${x}</text>`;
+      html += `<line x1="${px}" y1="${pad.top}" x2="${px}" y2="${pad.top + plotH}" stroke="#ECE9E0" stroke-width="1" />`;
+      html += `<text x="${px}" y="${pad.top + plotH + 20}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="#656F7A">${x}</text>`;
     }
     for (let y = Math.ceil(minY); y <= Math.floor(maxY); y += 2) {
       const py = sy(y);
-      html += `<line x1="${pad.left}" y1="${py}" x2="${pad.left + plotW}" y2="${py}" stroke="#E3ECF5" stroke-width="1" />`;
-      html += `<text x="${pad.left - 12}" y="${py + 4}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" fill="#5A6E85">${y}</text>`;
+      html += `<line x1="${pad.left}" y1="${py}" x2="${pad.left + plotW}" y2="${py}" stroke="#ECE9E0" stroke-width="1" />`;
+      html += `<text x="${pad.left - 12}" y="${py + 4}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" fill="#656F7A">${y}</text>`;
     }
 
     // Plot border & dashed mean axes
-    html += `<rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="none" stroke="#C5D3E4" stroke-width="1" />`;
-    html += `<line x1="${cxAvg}" y1="${pad.top}" x2="${cxAvg}" y2="${pad.top + plotH}" stroke="#7A8EA6" stroke-width="1.3" stroke-dasharray="5,5" />`;
-    html += `<line x1="${pad.left}" y1="${cyAvg}" x2="${pad.left + plotW}" y2="${cyAvg}" stroke="#7A8EA6" stroke-width="1.3" stroke-dasharray="5,5" />`;
+    html += `<rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="none" stroke="#D5D0C5" stroke-width="1" />`;
+    html += `<line x1="${cxAvg}" y1="${pad.top}" x2="${cxAvg}" y2="${pad.top + plotH}" stroke="#8C959F" stroke-width="1.3" stroke-dasharray="5,5" />`;
+    html += `<line x1="${pad.left}" y1="${cyAvg}" x2="${pad.left + plotW}" y2="${cyAvg}" stroke="#8C959F" stroke-width="1.3" stroke-dasharray="5,5" />`;
 
     // Quadrant labels
-    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + 22}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#1D5FA8">ELITE (STRONG OFF + DEF)</text>`;
-    html += `<text x="${pad.left + 12}" y="${pad.top + 22}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#8A5A00">HIGH-OCTANE ATTACK</text>`;
-    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + plotH - 12}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#33475F">LOCKDOWN DEFENSE</text>`;
-    html += `<text x="${pad.left + 12}" y="${pad.top + plotH - 12}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#C02A1E">REBUILDING</text>`;
+    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + 22}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#2B618C">ELITE (STRONG OFF + DEF)</text>`;
+    html += `<text x="${pad.left + 12}" y="${pad.top + 22}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">HIGH-OCTANE ATTACK</text>`;
+    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + plotH - 12}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">LOCKDOWN DEFENSE</text>`;
+    html += `<text x="${pad.left + 12}" y="${pad.top + plotH - 12}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#B42318">REBUILDING</text>`;
 
     // Axis titles
-    html += `<text x="${pad.left + plotW / 2}" y="${H - 12}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#33475F">Defensive Elo (Higher = Better Defense)</text>`;
-    html += `<text x="18" y="${pad.top + plotH / 2}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#33475F" transform="rotate(-90 18 ${pad.top + plotH / 2})">Offensive Elo (Higher = Better Attack)</text>`;
+    html += `<text x="${pad.left + plotW / 2}" y="${H - 12}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650">Defensive Elo (Higher = Better Defense)</text>`;
+    html += `<text x="18" y="${pad.top + plotH / 2}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650" transform="rotate(-90 18 ${pad.top + plotH / 2})">Offensive Elo (Higher = Better Attack)</text>`;
 
     // Club nodes with smart label offsets to prevent overlap
     const placed = [];
@@ -790,9 +789,9 @@
 
       html += `
         <g class="landscape-node" data-club="${esc(t.team)}" style="cursor:pointer">
-          <circle cx="${cx}" cy="${cy}" r="16" fill="#FFFFFF" stroke="#B3C4DA" stroke-width="1.5" />
+          <circle cx="${cx}" cy="${cy}" r="16" fill="#FFFFFF" stroke="#C5C0B4" stroke-width="1.4" />
           <image href="${esc(t.logo)}" x="${cx - 12}" y="${cy - 12}" width="24" height="24" />
-          <text x="${cx}" y="${cy + dy}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" font-weight="600" fill="#0F223A" stroke="#FFFFFF" stroke-width="3" paint-order="stroke">${esc(shortName(t.team))}</text>
+          <text x="${cx}" y="${cy + dy}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" font-weight="600" fill="#14171A" stroke="#FFFFFF" stroke-width="3" paint-order="stroke">${esc(shortName(t.team))}</text>
         </g>`;
     }
 
@@ -889,8 +888,8 @@
         const p = res.mat90[i][j];
         const isTop3 = p >= top3Thresh - 1e-9;
         const t = maxP > 0 ? p / maxP : 0;
-        const bg = t < 0.5 ? lerpColor("#F6F9FD", "#93C5FD", t * 2) : lerpColor("#93C5FD", "#1A56A0", (t - 0.5) * 2);
-        const fg = t > 0.65 ? "#FFFFFF" : "#0F223A";
+        const bg = t < 0.5 ? lerpColor("#FAF9F6", "#F7C97E", t * 2) : lerpColor("#F7C97E", "#C85A17", (t - 0.5) * 2);
+        const fg = t > 0.68 ? "#FFFFFF" : "#14171A";
         const tag = i === j && format === "knockout" ? " ET" : "";
         hmHtml += `
           <div class="hm-cell ${isTop3 ? "top3" : ""}" style="background:${bg};color:${fg}">

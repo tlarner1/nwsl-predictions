@@ -1,43 +1,39 @@
 /* ==========================================================================
-   NWSL Elo Projections — 538-Inspired Editorial Sports Analytics System
-   Crisp alabaster canvas, editorial navy masthead, 538 blues & golden yellows
+   NWSL Elo Projections — Editorial Sports Analytics Design System
+   Warm paper canvas, muted 538 steel-blue & honey-amber accents, crisp type
    ========================================================================== */
 
 :root {
-  --bg:            #F3F6FA;
+  --bg:            #F6F5F0;
   --surface:       #FFFFFF;
-  --surface-alt:   #F7F9FC;
-  --surface-hover: #EDF3FB;
-  --border:        #DCE4EE;
-  --border-strong: #BCC9DA;
-  --ink:           #0F223A;
-  --ink-secondary: #33475F;
-  --ink-muted:     #5A6E85;
-  --ink-faint:     #8496AB;
+  --surface-alt:   #FAF9F6;
+  --surface-hover: #F2F0E8;
+  --border:        #E2DFD6;
+  --border-strong: #C5C0B4;
+  --ink:           #14171A;
+  --ink-secondary: #3E4650;
+  --ink-muted:     #656F7A;
+  --ink-faint:     #8C959F;
 
-  --navy:          #0F2744;
-  --navy-mid:      #16385E;
-  --navy-light:    #1F4B7A;
+  /* Muted 538 steel-blue & warm honey-amber drawn from 2026 Season Replay */
+  --accent:        #2B618C;
+  --accent-dark:   #1D486B;
+  --accent-soft:   #ECF3F8;
+  --accent-border: #C9DDEC;
 
-  --accent:        #1D5FA8;
-  --accent-dark:   #134178;
-  --accent-soft:   #E8F1FC;
-  --accent-border: #C4DBF5;
+  --amber:         #B86B21;
+  --amber-deep:    #8C5016;
+  --amber-soft:    #FDF5E4;
+  --amber-border:  #ECD29E;
 
-  --gold:          #F2B705;
-  --gold-bright:   #FACC15;
-  --gold-deep:     #8A5A00;
-  --gold-soft:     #FEF6D8;
-  --gold-border:   #F0D36B;
-
-  --pos:           #0E7452;
-  --pos-bg:        #E6F5EF;
-  --neg:           #C02A1E;
+  --pos:           #116D43;
+  --pos-bg:        #E7F6EE;
+  --neg:           #B42318;
   --neg-bg:        #FDECEB;
-  --warn:          #8A5A00;
-  --warn-bg:       #FEF6D8;
-  --blue:          #1D5FA8;
-  --blue-bg:       #E8F1FC;
+  --warn:          #9A5B13;
+  --warn-bg:       #FEF5E7;
+  --blue:          #2B618C;
+  --blue-bg:       #ECF3F8;
 
   --font-serif:    "Newsreader", Georgia, "Times New Roman", serif;
   --font-sans:     "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -45,9 +41,9 @@
 
   --radius-sm:     6px;
   --radius-md:     10px;
-  --shadow-sm:     0 1px 3px rgba(15, 34, 58, 0.05);
-  --shadow-md:     0 8px 24px rgba(15, 34, 58, 0.10);
-  --shadow-drawer: -12px 0 40px rgba(15, 34, 58, 0.16);
+  --shadow-sm:     0 1px 2px rgba(20, 23, 26, 0.04);
+  --shadow-md:     0 6px 20px rgba(20, 23, 26, 0.08);
+  --shadow-drawer: -12px 0 40px rgba(20, 23, 26, 0.14);
   --max-width:     1220px;
 }
 
@@ -99,16 +95,15 @@ button, input, select {
 /* ---------- Masthead ---------- */
 
 .site-header {
-  background: linear-gradient(135deg, var(--navy) 0%, var(--navy-mid) 62%, var(--navy-light) 100%);
-  border-top: 4px solid var(--gold);
-  border-bottom: 1px solid rgba(15, 34, 58, 0.2);
-  color: #FFFFFF;
+  background: var(--surface);
+  border-top: 3px solid var(--accent);
+  border-bottom: 1px solid var(--border);
 }
 
 .header-inner {
   max-width: var(--max-width);
   margin: 0 auto;
-  padding: 26px 24px 20px;
+  padding: 25px 24px 18px;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -122,8 +117,8 @@ button, input, select {
   font-weight: 600;
   letter-spacing: 0.11em;
   text-transform: uppercase;
-  color: #F8D24A;
-  margin-bottom: 5px;
+  color: var(--accent);
+  margin-bottom: 4px;
 }
 
 .masthead-title {
@@ -133,13 +128,13 @@ button, input, select {
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.1;
-  color: #FFFFFF;
+  color: var(--ink);
 }
 
 .masthead-subtitle {
-  margin: 7px 0 0;
+  margin: 6px 0 0;
   font-size: 0.94rem;
-  color: #C7D8EC;
+  color: var(--ink-muted);
   max-width: 640px;
 }
 
@@ -147,16 +142,16 @@ button, input, select {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 9px;
+  gap: 8px;
 }
 
 .season-toggle {
   display: inline-flex;
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 3px;
-  gap: 3px;
+  gap: 2px;
 }
 
 .season-btn {
@@ -165,27 +160,26 @@ button, input, select {
   padding: 6px 13px;
   font-size: 0.82rem;
   font-weight: 600;
-  color: #CFE0F2;
+  color: var(--ink-muted);
   border-radius: 4px;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .season-btn:hover {
-  color: #FFFFFF;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
 }
 
 .season-btn.active {
-  background: var(--gold);
-  color: var(--navy);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  background: var(--surface);
+  color: var(--accent-dark);
+  box-shadow: var(--shadow-sm);
 }
 
 .as-of-meta {
   font-family: var(--font-mono);
   font-size: 0.74rem;
-  color: #B8CDE4;
+  color: var(--ink-muted);
 }
 
 /* ---------- Sticky Navigation ---------- */
@@ -197,7 +191,6 @@ button, input, select {
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
-  box-shadow: 0 1px 2px rgba(15, 34, 58, 0.03);
 }
 
 .nav-inner {
@@ -232,7 +225,7 @@ button, input, select {
 }
 
 .nav-tab:hover {
-  color: var(--accent-dark);
+  color: var(--ink);
 }
 
 .nav-tab:focus:not(:focus-visible) {
@@ -246,7 +239,7 @@ button, input, select {
 }
 
 .nav-tab.active {
-  color: var(--navy);
+  color: var(--ink);
 }
 
 .nav-tab.active::after {
@@ -255,8 +248,7 @@ button, input, select {
   left: 14px;
   right: 14px;
   bottom: 0;
-  height: 3px;
-  border-radius: 2px 2px 0 0;
+  height: 2.5px;
   background: var(--accent);
 }
 
@@ -264,11 +256,11 @@ button, input, select {
   font-family: var(--font-mono);
   font-size: 0.72rem;
   font-weight: 600;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 99px;
-  background: var(--gold-soft);
-  color: var(--gold-deep);
-  border: 1px solid var(--gold-border);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  border: 1px solid var(--accent-border);
 }
 
 /* ---------- Main Container ---------- */
@@ -310,15 +302,10 @@ button, input, select {
   border-radius: var(--radius-md);
   padding: 15px 18px;
   box-shadow: var(--shadow-sm);
-  transition: box-shadow 0.15s ease, transform 0.15s ease;
-}
-
-.stat-tile:hover {
-  box-shadow: 0 4px 14px rgba(15, 34, 58, 0.07);
 }
 
 .stat-tile--highlight {
-  background: linear-gradient(180deg, #FFFDF4 0%, #FFFFFF 100%);
+  background: linear-gradient(180deg, #FFFDF8 0%, #FFFFFF 100%);
 }
 
 .stat-label {
@@ -332,7 +319,7 @@ button, input, select {
 }
 
 .stat-tile--highlight .stat-label {
-  color: var(--gold-deep);
+  color: var(--amber-deep);
 }
 
 .stat-value {
@@ -369,8 +356,8 @@ button, input, select {
 }
 
 .panel-header {
-  padding: 18px 20px 15px;
-  background: linear-gradient(180deg, #F8FAFE 0%, #FFFFFF 100%);
+  padding: 18px 20px 14px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: flex-start;
@@ -382,10 +369,10 @@ button, input, select {
 .panel-title {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 1.4rem;
+  font-size: 1.38rem;
   font-weight: 600;
   letter-spacing: -0.015em;
-  color: var(--navy);
+  color: var(--ink);
 }
 
 .panel-note {
@@ -424,13 +411,13 @@ button, input, select {
 }
 
 .update-badge--archive {
-  color: var(--gold-deep);
-  background: var(--gold-soft);
-  border-color: var(--gold-border);
+  color: var(--amber-deep);
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
 }
 
 .update-badge--archive svg {
-  color: var(--gold-deep);
+  color: var(--amber);
 }
 
 .panel-hint {
@@ -457,12 +444,12 @@ button, input, select {
   text-align: right;
   font-family: var(--font-mono);
   font-size: 0.71rem;
-  font-weight: 700;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #2A405B;
-  background: #EEF3FA;
-  border-bottom: 2px solid var(--navy);
+  color: var(--ink-muted);
+  background: var(--surface-alt);
+  border-bottom: 1.5px solid var(--border-strong);
   white-space: nowrap;
   user-select: none;
 }
@@ -477,25 +464,24 @@ button, input, select {
 }
 
 .data-table th.sortable:hover {
-  color: var(--navy);
-  background: #E2ECF8;
+  color: var(--ink);
+  background: var(--surface-hover);
 }
 
 .data-table th.sorted {
   color: var(--accent-dark);
-  background: #E2ECF8;
 }
 
 .data-table th.col-group-start,
 .data-table td.col-group-start {
-  border-left: 1px solid #D4DFEE;
+  border-left: 1px solid #E5E2D9;
 }
 
 .sort-ind {
   display: inline-block;
   width: 11px;
   margin-left: 3px;
-  opacity: 0.42;
+  opacity: 0.4;
 }
 
 .data-table th.sorted .sort-ind {
@@ -505,7 +491,7 @@ button, input, select {
 
 .data-table td {
   padding: 10px 12px;
-  border-bottom: 1px solid #E4ECF5;
+  border-bottom: 1px solid var(--border);
   text-align: right;
   vertical-align: middle;
   white-space: nowrap;
@@ -528,7 +514,7 @@ button, input, select {
 }
 
 .data-table tbody tr.cutline-row td {
-  border-bottom: 2.5px solid var(--navy);
+  border-bottom: 2.5px solid #2A3139;
 }
 
 .rank-cell {
@@ -572,7 +558,7 @@ button, input, select {
   font-family: var(--font-mono);
   font-weight: 600;
   border-radius: 0;
-  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.5);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.45);
 }
 
 .heat-cell--hero {
@@ -606,14 +592,14 @@ button, input, select {
   width: 56px;
   height: 6px;
   border-radius: 3px;
-  background: #E2EAF4;
+  background: #ECEAE2;
   overflow: hidden;
 }
 
 .mini-bar-fill {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #3B82F6, var(--accent));
+  background: #4E85B1;
   border-radius: 3px;
 }
 
@@ -703,8 +689,8 @@ button, input, select {
 }
 
 .prob-seg-home { background: var(--accent); }
-.prob-seg-draw { background: #B8C4D4; }
-.prob-seg-away { background: #E5A400; }
+.prob-seg-draw { background: #B8B2A4; }
+.prob-seg-away { background: var(--amber); }
 
 .match-odds-nums {
   display: flex;
@@ -731,7 +717,7 @@ button, input, select {
   position: fixed;
   pointer-events: none;
   z-index: 60;
-  background: var(--navy);
+  background: var(--ink);
   color: #FFFFFF;
   padding: 10px 13px;
   border-radius: var(--radius-sm);
@@ -907,8 +893,8 @@ button, input, select {
 }
 
 .outcome-box.home-accent { border-top: 3px solid var(--accent); }
-.outcome-box.draw-accent { border-top: 3px solid #9AA9BC; }
-.outcome-box.away-accent { border-top: 3px solid #E5A400; }
+.outcome-box.draw-accent { border-top: 3px solid #9B9484; }
+.outcome-box.away-accent { border-top: 3px solid var(--amber); }
 
 .outcome-lbl {
   font-size: 0.74rem;
@@ -1046,8 +1032,7 @@ button, input, select {
 }
 
 .hm-cell.top3 {
-  border: 2.5px solid #E5A400;
-  box-shadow: 0 0 0 1px rgba(15, 34, 58, 0.12);
+  border: 2px solid var(--ink);
 }
 
 .hm-score {
@@ -1113,8 +1098,8 @@ button, input, select {
 }
 
 .filter-pill.active {
-  background: var(--navy);
-  border-color: var(--navy);
+  background: var(--ink);
+  border-color: var(--ink);
   color: #FFFFFF;
 }
 
@@ -1228,7 +1213,7 @@ button, input, select {
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 34, 58, 0.46);
+  background: rgba(20, 23, 26, 0.42);
   z-index: 80;
   opacity: 0;
   pointer-events: none;
@@ -1266,7 +1251,7 @@ button, input, select {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  background: linear-gradient(180deg, #F4F8FD 0%, #FFFFFF 100%);
+  background: var(--surface-alt);
 }
 
 .drawer-club-id {
