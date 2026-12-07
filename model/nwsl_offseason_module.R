@@ -911,7 +911,7 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
       })
 
       proj_rosters <- proj_rosters |>
-        anti_join(add_rows |> select(team_name, player_key), by = c("team_name", "player_key")) |>
+        anti_join(add_rows |> select(player_key) |> distinct(), by = "player_key") |>
         bind_rows(add_rows)
     }
 
@@ -922,6 +922,23 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
       ) |>
       select(player_name, move_type, from_team, to_team, position, asa_pos, asa_last_min, asa_rating_g96,
              any_of(c("soccerdonna_mv_eur", "transfer_fee_usd", "rookie_tier", "role", "min_override", "notes")))
+  }
+
+  # Safeguard: warn if any player still appears on multiple teams (e.g., unrecorded mid-season transfer)
+  dup_players <- proj_rosters |>
+    group_by(player_key) |>
+    filter(n_distinct(team_name) > 1) |>
+    summarise(
+      player_name = first(player_name),
+      teams       = paste(sort(unique(team_name)), collapse = " / "),
+      .groups     = "drop"
+    )
+  if (nrow(dup_players) > 0) {
+    warning(sprintf(
+      "Duplicate player(s) across multiple teams in proj_rosters (%d): %s",
+      nrow(dup_players),
+      paste(sprintf("%s [%s]", dup_players$player_name, dup_players$teams), collapse = "; ")
+    ))
   }
 
   # 3b. Apply interactive depth-chart status / minute overrides (from 2027_Projected_Depth_Charts.xlsx)
