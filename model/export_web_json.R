@@ -350,6 +350,11 @@ main <- function() {
       anchor_D         = 4.50,
       elo_per_inc_O    = 2.50,
       elo_per_inc_D    = 1.50,
+      # Legacy aliases retained so stale browser-cached app.js never throws on missing keys
+      elo_per_squad_O  = 7.00,
+      elo_per_squad_D  = 4.50,
+      elo_per_net_O    = 2.50,
+      elo_per_net_D    = 1.50,
       n_sims           = 10000L
     ),
     backtest_summary = list(

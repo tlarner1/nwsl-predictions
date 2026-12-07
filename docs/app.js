@@ -1309,10 +1309,10 @@
 
       bindGlobalEvents();
       updateSeasonButtons();
+      renderAllActive();
       initMovesFilters();
       renderMovesTable();
       renderMethodology();
-      renderAllActive();
 
       const footerEl = document.getElementById("footer-updated");
       footerEl.textContent = state.data.generated_utc
