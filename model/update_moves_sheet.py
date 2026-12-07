@@ -348,11 +348,16 @@ def main():
                 skipped.append(f"{pname} (NWSL_TRANSFER -> {t_team}): already departed {t_team}")
                 continue
 
-        # Upgrade existing DEPARTURE -> NWSL_TRANSFER
+        # Upgrade existing DEPARTURE -> NWSL_TRANSFER (unless it's a mid-2026 transfer already in destination's ASA stats)
         if mtype == "NWSL_TRANSFER":
             upgraded_row = False
+            skip_midseason = False
             for r in existing:
                 if norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE" and r["from_team"] == f_team:
+                    if "already logged minutes" in (r.get("notes") or "").lower() or "already in" in (r.get("notes") or "").lower():
+                        skipped.append(f"{pname} (NWSL_TRANSFER {f_team} -> {t_team}): mid-2026 transfer already on {t_team} ASA baseline")
+                        skip_midseason = True
+                        break
                     r["move_type"] = "NWSL_TRANSFER"
                     r["to_team"] = t_team
                     if not r["position"]:
@@ -362,7 +367,7 @@ def main():
                     upgraded.append(f"{pname}: upgraded DEPARTURE ({f_team}) -> NWSL_TRANSFER ({f_team} -> {t_team})")
                     upgraded_row = True
                     break
-            if upgraded_row:
+            if upgraded_row or skip_midseason:
                 continue
 
         # Skip redundant DEPARTURE if already recorded as NWSL_TRANSFER from same club

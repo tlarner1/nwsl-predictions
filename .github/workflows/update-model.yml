@@ -101,17 +101,23 @@ jobs:
             echo "DEPTH_CHART_URL secret not set; using committed model/2027_Projected_Depth_Charts.xlsx."
           fi
 
-      - name: Scrape latest NWSL offseason moves & merge into 2027_offseason_moves.xlsx
+      - name: Scrape latest NWSL offseason moves (FA Tracker + Soccerdonna + 16 Club Pages)
         run: |
           SEASON="${{ github.event.inputs.season || '2027' }}"
           if [ -f "model/${SEASON}_offseason_moves.xlsx" ] && [ -f "model/scrape_offseason_moves.py" ]; then
             python3 -m pip install --quiet --break-system-packages openpyxl beautifulsoup4
-            python3 model/scrape_offseason_moves.py --out /tmp/scraped_moves.json
+            python3 model/scrape_offseason_moves.py \
+              --out /tmp/scraped_moves.json \
+              --asa model/asa_player_lookup.csv \
+              --report /tmp/scraper_report.md
             python3 model/update_moves_sheet.py \
               --xlsx "model/${SEASON}_offseason_moves.xlsx" \
               --json /tmp/scraped_moves.json \
               --asa model/asa_player_lookup.csv \
               --csv "model/${SEASON}_offseason_moves.csv"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f /tmp/scraper_report.md ]; then
+              cat /tmp/scraper_report.md >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
       - name: Verify depth-chart status override ingestion & allocation
