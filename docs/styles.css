@@ -506,6 +506,7 @@ button, input, select {
 }
 
 .mini-bar-track {
+  display: block;
   width: 56px;
   height: 6px;
   border-radius: 3px;
@@ -514,6 +515,7 @@ button, input, select {
 }
 
 .mini-bar-fill {
+  display: block;
   height: 100%;
   background: var(--accent);
   border-radius: 3px;
@@ -735,9 +737,9 @@ button, input, select {
 
 .sim-matchup-banner {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: 1.15fr 1fr 1.15fr;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   padding-bottom: 18px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 18px;
@@ -759,14 +761,15 @@ button, input, select {
 
 .sim-club-name {
   font-weight: 700;
-  font-size: 0.98rem;
+  font-size: 0.96rem;
   line-height: 1.2;
 }
 
 .sim-club-elo {
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--ink-muted);
+  white-space: nowrap;
 }
 
 .sim-xg-center {

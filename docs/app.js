@@ -654,16 +654,18 @@
     // Club nodes with smart label offsets to prevent overlap
     const placed = [];
     const sorted = [...teams].sort((a, b) => b.ovr_disp - a.ovr_disp);
-    const shortName = (n) =>
-      n.replace(" FC", "").replace("NJ/NY ", "").replace("North Carolina ", "NC ").replace("Kansas City ", "KC ").replace("San Diego ", "SD ");
+    const shortName = (n) => {
+      if (n === "Bay FC") return "Bay FC";
+      return n.replace(" FC", "").replace("NJ/NY ", "").replace("North Carolina ", "NC ").replace("Kansas City ", "KC ").replace("San Diego ", "SD ");
+    };
 
     for (const t of sorted) {
       const cx = sx(t.def_disp);
       const cy = sy(t.off_disp);
-      let dy = -20;
+      let dy = cy < pad.top + 56 ? 27 : -21;
       for (const p of placed) {
-        if (Math.abs(p.x - cx) < 76 && Math.abs(p.y - (cy + dy)) < 16) {
-          dy = 26;
+        if (Math.abs(p.x - cx) < 78 && Math.abs(p.y - (cy + dy)) < 17) {
+          dy = dy < 0 ? 27 : -21;
         }
       }
       placed.push({ x: cx, y: cy + dy });
