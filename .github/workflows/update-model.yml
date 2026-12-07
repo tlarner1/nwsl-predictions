@@ -66,9 +66,14 @@ jobs:
           '
 
       - name: Optional — Sync latest 2027_offseason_moves.xlsx from Google Sheets export URL
-        if: ${{ secrets.MOVES_XLSX_URL != '' }}
+        env:
+          MOVES_XLSX_URL: ${{ secrets.MOVES_XLSX_URL }}
         run: |
-          curl -fsSL "${{ secrets.MOVES_XLSX_URL }}" -o model/2027_offseason_moves.xlsx
+          if [ -n "$MOVES_XLSX_URL" ]; then
+            curl -fsSL "$MOVES_XLSX_URL" -o model/2027_offseason_moves.xlsx
+          else
+            echo "MOVES_XLSX_URL secret not set; using committed model/2027_offseason_moves.xlsx."
+          fi
 
       - name: Run NWSL Prediction Model
         run: |
