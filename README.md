@@ -29,6 +29,8 @@ nwsl-predictions/
     ├── update_moves_sheet.py            # Safe idempotent moves updater (Python)
     ├── 2027_offseason_moves.xlsx        # Offseason tracker (Moves + Guide tabs)
     ├── 2027_offseason_moves.csv         # CSV mirror
+    ├── 2027_Projected_Depth_Charts.xlsx # Interactive depth-chart status & minute overrides
+    ├── test_depth_chart_overrides.R     # Automated verification test for status overrides
     └── asa_player_lookup.csv            # Canonical 2024–2026 ASA spelling & position lookup
 ```
 
@@ -43,7 +45,9 @@ nwsl-predictions/
    - **Source:** `Deploy from a branch`
    - **Branch:** `main` · **Folder:** `/docs` → click **Save**.
 3. Your site will be live at `https://<your-username>.github.io/nwsl-predictions/` within ~60 seconds.
-4. *(Optional — Live Google Sheets Sync):* If you share `2027_offseason_moves.xlsx` as "Anyone with the link (Viewer)" and save its export URL (`https://docs.google.com/spreadsheets/d/1pdYAXnP3ghaFvERn-5LIz1OdFKLGuSqJ/export?format=xlsx`) as a GitHub Actions secret named `MOVES_XLSX_URL`, GitHub Actions will automatically pull your latest Google Sheets edits on every scheduled run!
+4. *(Optional — Live Google Drive Sync):*
+   - **Depth-Chart Player Statuses (`DEPTH_CHART_URL`):** Share `2027_Projected_Depth_Charts.xlsx` on Google Drive as *"Anyone with the link (Viewer)"* and save its export URL (`https://docs.google.com/spreadsheets/d/15RmRM0F6_N7muFCh8tl6_33DgsJ3dV1O/export?format=xlsx`) as a GitHub Actions secret named `DEPTH_CHART_URL`. Any `role` (`Main Starter`, `Starter`, `Backup`, `SEI / Out`, etc.) or `min_override` edits you make on Drive will automatically sync to the model and live site on every run!
+   - **Offseason Moves (`MOVES_XLSX_URL`):** Share `2027_offseason_moves.xlsx` as *"Anyone with the link (Viewer)"* and save its export URL (`https://docs.google.com/spreadsheets/d/1pdYAXnP3ghaFvERn-5LIz1OdFKLGuSqJ/export?format=xlsx`) as a GitHub Actions secret named `MOVES_XLSX_URL`.
 
 ## Running Locally
 ```bash

@@ -1,0 +1,136 @@
+#!/usr/bin/env Rscript
+# ==============================================================================
+# Automated Verification Test: Depth-Chart Status Overrides & Minute Allocation
+# ==============================================================================
+# Verifies:
+#   1. Reading real model/2027_Projected_Depth_Charts.xlsx via read_depth_chart_overrides()
+#   2. Denver Summit FC CB allocation (Sarah Gorden + Kaleigh Kurtz = Main Starter)
+#   3. Round-trip Excel write -> read -> allocate for further synthetic edits:
+#      - Main Starter (normal + over-budget proportional scaling)
+#      - Starter priority boost
+#      - Backup (0.35x weight, 800 min cap)
+#      - SEI / Out (0 min, full redistribution)
+#      - Exact min_override lock
+#      - Auto (clears prior role override)
+# ==============================================================================
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(readxl)
+  library(openxlsx)
+})
+
+source("model/nwsl_offseason_module.R", local = FALSE)
+
+assert_true <- function(cond, msg) {
+  if (!isTRUE(cond)) stop(paste("ASSERTION FAILED:", msg), call. = FALSE)
+}
+
+assert_near <- function(actual, expected, tol = 1.0, label = "") {
+  if (is.na(actual) || abs(actual - expected) > tol) {
+    stop(sprintf("ASSERTION FAILED [%s]: got %.2f, expected %.2f (tol %.2f)",
+                 label, actual, expected, tol), call. = FALSE)
+  }
+}
+
+message("=== [Test 1] Reading real model/2027_Projected_Depth_Charts.xlsx ===")
+dc_xlsx <- "model/2027_Projected_Depth_Charts.xlsx"
+assert_true(file.exists(dc_xlsx), paste("Missing", dc_xlsx))
+
+ov <- read_depth_chart_overrides(dc_xlsx)
+message(sprintf("  Parsed %d override row(s) from %s", nrow(ov), dc_xlsx))
+assert_true(nrow(ov) >= 2, "Expected at least 2 preset overrides (Kurtz & Gorden)")
+
+# Build Denver CB group matching real 2026/2027 data
+denver_cb <- tibble(
+  player_id      = c("p_kurtz", "p_gaetino", "p_reid", "p_gorden"),
+  player_name    = c("Kaleigh Kurtz", "Eva Gaetino", "Megan Reid", "Sarah Gorden"),
+  position       = "CB",
+  pos_group      = "CB",
+  prior_team_min = c(3011, 2104, 950, 0),
+  rating_g96     = c(0.035013356, -0.034137497, 0.018952787, -0.024370358),
+  off_g96        = c(0.009878457, -0.002057697, 0.003748879, -0.009178807),
+  def_g96        = c(0.025134899, -0.032079800, 0.015203909, -0.015191550),
+  is_returning   = c(TRUE, TRUE, TRUE, FALSE),
+  role           = NA_character_,
+  min_override   = NA_real_,
+  rating_source  = "ASA_3yr"
+)
+
+apply_ov_to_group <- function(grp, ov_df, team = "Denver Summit FC") {
+  sub_ov <- ov_df |>
+    filter(team_name == team) |>
+    mutate(player_key = normalize_player_key(player_name)) |>
+    select(player_key, dc_role = role, dc_min = min_override)
+  grp |>
+    mutate(player_key = normalize_player_key(player_name)) |>
+    left_join(sub_ov, by = "player_key") |>
+    mutate(
+      role = case_when(
+        !is.na(dc_role) & tolower(dc_role) == "auto" ~ NA_character_,
+        !is.na(dc_role)                              ~ dc_role,
+        TRUE                                         ~ role
+      ),
+      min_override = coalesce(dc_min, min_override)
+    ) |>
+    select(-player_key, -dc_role, -dc_min)
+}
+
+res_real <- allocate_group_minutes(apply_ov_to_group(denver_cb, ov), 5400, 2600)
+m_real <- setNames(res_real$proj_min, res_real$player_name)
+message(sprintf("  Denver CB live allocation: Kurtz=%.0f, Gorden=%.0f, Gaetino=%.0f, Reid=%.0f (sum=%.0f)",
+                m_real[["Kaleigh Kurtz"]], m_real[["Sarah Gorden"]],
+                m_real[["Eva Gaetino"]], m_real[["Megan Reid"]], sum(res_real$proj_min)))
+
+assert_near(m_real[["Kaleigh Kurtz"]], 2400, 0.5, "Kurtz Main Starter")
+assert_near(m_real[["Sarah Gorden"]],  2400, 0.5, "Gorden Main Starter")
+assert_near(m_real[["Eva Gaetino"]],   377,  1.5, "Gaetino backup share")
+assert_near(m_real[["Megan Reid"]],    223,  1.5, "Reid backup share")
+assert_near(sum(res_real$proj_min),    5400, 0.5, "CB total budget")
+
+message("=== [Test 2] Synthetic future edits round-trip (.xlsx write -> read -> allocate) ===")
+tmp_xlsx <- tempfile(fileext = ".xlsx")
+synth_sheet <- tibble(
+  team_name     = rep("Denver Summit FC", 4),
+  pos_group     = rep("CB", 4),
+  position      = rep("CB", 4),
+  player_name   = c("Kaleigh Kurtz", "Eva Gaetino", "Megan Reid", "Sarah Gorden"),
+  role          = c("SEI / Out", "Backup", "Starter", "Main Starter"),
+  min_override  = c(NA_real_, NA_real_, NA_real_, 2500),
+  rating_source = rep("ASA_3yr", 4)
+)
+write.xlsx(list(Depth_Charts = synth_sheet), tmp_xlsx)
+
+ov_synth <- read_depth_chart_overrides(tmp_xlsx)
+assert_true(nrow(ov_synth) == 4, "All 4 synthetic overrides should be parsed")
+
+res_synth <- allocate_group_minutes(apply_ov_to_group(denver_cb, ov_synth), 5400, 2600)
+m_synth <- setNames(res_synth$proj_min, res_synth$player_name)
+message(sprintf("  Synthetic edit allocation: Kurtz(SEI)=%.0f, Gorden(min=2500)=%.0f, Reid(Starter)=%.0f, Gaetino(Backup)=%.0f",
+                m_synth[["Kaleigh Kurtz"]], m_synth[["Sarah Gorden"]],
+                m_synth[["Megan Reid"]], m_synth[["Eva Gaetino"]]))
+
+assert_near(m_synth[["Kaleigh Kurtz"]], 0,    0.1, "SEI / Out must get 0 min")
+assert_near(m_synth[["Sarah Gorden"]],  2500, 0.1, "min_override=2500 must lock exact minutes")
+assert_true(m_synth[["Eva Gaetino"]] <= 800 + 0.1, "Backup must stay capped at <= 800 min")
+assert_true(m_synth[["Megan Reid"]] >= 2000, "Starter Reid should absorb bulk of remaining minutes")
+assert_near(sum(res_synth$proj_min),    5400, 0.5, "Synthetic total CB budget (with Replacement if needed)")
+
+message("=== [Test 3] Over-budget Main Starter proportional scaling (3 CB Main Starters) ===")
+three_ms <- denver_cb |> mutate(role = c("Main Starter", "Main Starter", NA_character_, "Main Starter"))
+res_3ms <- allocate_group_minutes(three_ms, 5400, 2600)
+m_3ms <- setNames(res_3ms$proj_min, res_3ms$player_name)
+assert_near(m_3ms[["Kaleigh Kurtz"]], 1800, 0.5, "3 Main Starters scale to 1800")
+assert_near(m_3ms[["Eva Gaetino"]],   1800, 0.5, "3 Main Starters scale to 1800")
+assert_near(m_3ms[["Sarah Gorden"]],  1800, 0.5, "3 Main Starters scale to 1800")
+assert_near(m_3ms[["Megan Reid"]],    0,    0.5, "4th CB gets 0 when 3 Main Starters fill budget")
+
+message("=== [Test 4] Auto clears a prior role override ===")
+pre_set <- denver_cb |> mutate(role = if_else(player_name == "Sarah Gorden", "Main Starter", NA_character_))
+auto_ov <- tibble(team_name = "Denver Summit FC", player_name = "Sarah Gorden", role = "Auto", min_override = NA_real_)
+res_auto <- allocate_group_minutes(apply_ov_to_group(pre_set, auto_ov), 5400, 2600)
+m_auto <- setNames(res_auto$proj_min, res_auto$player_name)
+assert_near(m_auto[["Sarah Gorden"]], 523, 1.5, "Auto should revert Sarah Gorden to baseline 523 min")
+
+unlink(tmp_xlsx)
+message("ALL DEPTH-CHART OVERRIDE TESTS PASSED!")

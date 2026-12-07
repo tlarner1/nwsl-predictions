@@ -76,10 +76,11 @@ CONFIG <- list(
   # When TRUE, auto-loads `<season>_offseason_moves.csv` (or `offseason_moves_file`),
   # computes 3-year ASA g+ depth-chart ratings & continuity-weighted reversion,
   # and exports `<season>_Projected_Depth_Charts.xlsx`.
-  use_offseason_model    = TRUE,
-  offseason_moves_file   = NULL,        # NULL = auto-detect "<season>_offseason_moves.csv"
-  use_soccerdonna_bridge = TRUE,        # Fit MV bridge for external/international transfers
-  offseason_adjustments  = NULL,        # Optional manual tibble override (Team, d_O_Elo, d_D_Elo, reversion_rate)
+  use_offseason_model        = TRUE,
+  offseason_moves_file       = NULL,        # NULL = auto-detect "<season>_offseason_moves.xlsx/.csv"
+  depth_chart_overrides_file = NULL,        # NULL = auto-detect "model/<season>_Projected_Depth_Charts.xlsx"
+  use_soccerdonna_bridge     = TRUE,        # Fit MV bridge for external/international transfers
+  offseason_adjustments      = NULL,        # Optional manual tibble override (Team, d_O_Elo, d_D_Elo, reversion_rate)
 
   # Optional features
   run_k_optimization   = FALSE,         # Set TRUE to run K-factor MAE optimization plot
@@ -92,7 +93,8 @@ CONFIG <- list(
 
 # Optional CLI overrides:
 #   Rscript nwsl_prediction_model.R [--season=2027] [--as-of=2026-10-26]
-#     [--output-dir=out] [--moves=2027_offseason_moves.csv] [--no-offseason] [--optimize-k]
+#     [--output-dir=out] [--moves=2027_offseason_moves.xlsx]
+#     [--overrides=2027_Projected_Depth_Charts.xlsx] [--no-offseason] [--optimize-k]
 parse_cli_args <- function(cfg) {
   args <- commandArgs(trailingOnly = TRUE)
   for (arg in args) {
@@ -108,6 +110,8 @@ parse_cli_args <- function(cfg) {
       cfg$fbref_fallback_file <- sub("^--fbref=", "", arg)
     } else if (startsWith(arg, "--moves=")) {
       cfg$offseason_moves_file <- sub("^--moves=", "", arg)
+    } else if (startsWith(arg, "--overrides=")) {
+      cfg$depth_chart_overrides_file <- sub("^--overrides=", "", arg)
     } else if (arg == "--no-offseason") {
       cfg$use_offseason_model <- FALSE
     } else if (arg == "--optimize-k") {
@@ -1839,6 +1843,19 @@ main <- function(cfg = CONFIG) {
       asa_pack  <- fetch_asa_season_player_stats(prior_yrs, cache_dir = cache_dir)
       moves_df  <- read_offseason_moves_file(moves_path)
 
+      ov_candidates <- unique(na.omit(c(
+        cfg$depth_chart_overrides_file,
+        file.path(script_dir, sprintf("%d_Projected_Depth_Charts.xlsx", cfg$season)),
+        file.path(script_dir, sprintf("%d_depth_chart_overrides.xlsx", cfg$season))
+      )))
+      ov_path <- ov_candidates[file.exists(ov_candidates)][1]
+      dc_overrides_df <- if (!is.na(ov_path)) {
+        message(sprintf("  [Overrides] Reading status/minute overrides from %s...", basename(ov_path)))
+        read_depth_chart_overrides(ov_path)
+      } else {
+        NULL
+      }
+
       sd_df <- NULL
       if (isTRUE(cfg$use_soccerdonna_bridge)) {
         sd_cache <- file.path(cache_dir, sprintf("soccerdonna_nwsl_%d.csv", cfg$season - 1L))
@@ -1846,11 +1863,12 @@ main <- function(cfg = CONFIG) {
       }
 
       off_res <- compute_offseason_adjustments_from_moves(
-        asa_stats     = asa_pack$stats,
-        target_season = cfg$season,
-        moves_df      = moves_df,
-        sd_df         = sd_df,
-        params        = OFFSEASON_DEFAULTS
+        asa_stats                = asa_pack$stats,
+        target_season            = cfg$season,
+        moves_df                 = moves_df,
+        sd_df                    = sd_df,
+        params                   = OFFSEASON_DEFAULTS,
+        depth_chart_overrides_df = dc_overrides_df
       )
       cfg$offseason_adjustments <- off_res$team_adjustments
     }

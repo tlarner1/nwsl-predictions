@@ -538,33 +538,43 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
 
   df <- group_df |>
     mutate(
+      role_key         = tolower(trimws(coalesce(as.character(role), ""))),
+      has_min_ov       = !is.na(min_override) & min_override >= 0,
+      is_main_starter  = !has_min_ov & role_key == "main starter",
+      is_locked        = has_min_ov | is_main_starter,
+      raw_lock_min     = case_when(
+        has_min_ov      ~ pmax(0, pmin(max_min, min_override)),
+        is_main_starter ~ pmin(max_min, if_else(toupper(coalesce(as.character(pos_group), "")) == "GK", 2600, 2400)),
+        TRUE            ~ 0
+      ),
       talent_min_prior = pmax(250, pmin(max_min, 1250 + rating_g96 * 16000)),
       base_priority = case_when(
-        !is.na(min_override) & min_override >= 0 ~ min_override,
-        is_returning & prior_team_min > 0        ~ 0.65 * prior_team_min + 0.35 * talent_min_prior,
-        TRUE                                     ~ talent_min_prior
+        has_min_ov                        ~ raw_lock_min,
+        is_returning & prior_team_min > 0 ~ 0.65 * prior_team_min + 0.35 * talent_min_prior,
+        TRUE                              ~ talent_min_prior
       ),
-      role_mult = case_when(
-        tolower(coalesce(role, "")) == "starter"  ~ 1.45,
-        tolower(coalesce(role, "")) == "rotation" ~ 1.00,
-        tolower(coalesce(role, "")) == "split"    ~ 1.00,
-        tolower(coalesce(role, "")) == "backup"   ~ 0.35,
-        tolower(coalesce(role, "")) == "sei"      ~ 0.00,
-        TRUE                                      ~ 1.00
+      priority = case_when(
+        is_locked                                    ~ 0,
+        role_key %in% c("sei", "sei / out", "out")   ~ 0,
+        role_key == "backup"                         ~ base_priority * 0.35,
+        role_key == "starter"                        ~ pmax(base_priority * 1.45, 2200),
+        TRUE                                         ~ base_priority
       ),
-      priority = if_else(!is.na(min_override) & min_override >= 0, min_override, base_priority * role_mult),
       indiv_cap = case_when(
-        !is.na(min_override) & min_override >= 0 ~ min_override,
-        tolower(coalesce(role, "")) == "backup"  ~ pmin(max_min, 800),
-        tolower(coalesce(role, "")) == "sei"     ~ 0,
-        TRUE                                     ~ max_min
+        is_locked                                    ~ raw_lock_min,
+        role_key %in% c("sei", "sei / out", "out")   ~ 0,
+        role_key == "backup"                         ~ pmin(max_min, 800),
+        TRUE                                         ~ max_min
       )
     )
 
   n <- nrow(df)
   alloc <- rep(0, n)
-  locked <- !is.na(df$min_override) & df$min_override >= 0
-  alloc[locked] <- pmin(df$min_override[locked], max_min)
+  locked <- df$is_locked
+  total_raw_lock <- sum(df$raw_lock_min[locked])
+  lock_scale <- if (total_raw_lock > budget && total_raw_lock > 0) budget / total_raw_lock else 1.0
+  alloc[locked] <- df$raw_lock_min[locked] * lock_scale
+  df$indiv_cap[locked] <- alloc[locked]
 
   rem_budget <- max(0, budget - sum(alloc))
   active <- which(!locked & df$indiv_cap > 0 & df$priority > 0)
@@ -672,8 +682,69 @@ compute_actual_squad_strength <- function(asa_stats, player_ratings, prev_season
 # 5. APPLY OFFSEASON MOVES CSV -> CALIBRATED REVERSION & ELO ADJUSTMENTS
 # ==============================================================================
 
+# Read user player-status / minute overrides directly from an interactive
+# 2027_Projected_Depth_Charts.xlsx (Depth_Charts tab) or CSV file.
+read_depth_chart_overrides <- function(path) {
+  if (is.null(path) || is.na(path) || !nzchar(path) || !file.exists(path)) {
+    return(tibble(team_name = character(), player_name = character(),
+                  role = character(), min_override = numeric()))
+  }
+
+  ext <- tolower(tools::file_ext(path))
+  raw <- tryCatch({
+    if (ext %in% c("xlsx", "xls")) {
+      sh <- readxl::excel_sheets(path)
+      target_sheet <- if ("Depth_Charts" %in% sh) "Depth_Charts" else sh[1]
+      readxl::read_excel(path, sheet = target_sheet, col_types = "text")
+    } else {
+      read_csv(path, show_col_types = FALSE, col_types = cols(.default = col_character()))
+    }
+  }, error = function(e) {
+    warning(sprintf("Could not read depth-chart overrides from %s: %s", path, e$message))
+    return(tibble())
+  })
+
+  if (nrow(raw) == 0 || !all(c("team_name", "player_name") %in% names(raw))) {
+    return(tibble(team_name = character(), player_name = character(),
+                  role = character(), min_override = numeric()))
+  }
+
+  if (!("role" %in% names(raw)))         raw$role         <- NA_character_
+  if (!("min_override" %in% names(raw))) raw$min_override <- NA_character_
+  if (!("rating_source" %in% names(raw))) raw$rating_source <- NA_character_
+
+  raw |>
+    filter(
+      !is.na(team_name), nzchar(trimws(team_name)),
+      !is.na(player_name), nzchar(trimws(player_name)),
+      !startsWith(trimws(player_name), "#"),
+      tolower(trimws(coalesce(rating_source, ""))) != "replacement"
+    ) |>
+    mutate(
+      team_name    = standardize_club_name(team_name),
+      player_name  = trimws(as.character(player_name)),
+      role_clean   = trimws(as.character(coalesce(role, ""))),
+      # Ignore Google Sheets formula errors / =AI(...) placeholders and Replacement tags
+      role_clean   = if_else(
+        !nzchar(role_clean) | startsWith(role_clean, "=") | tolower(role_clean) == "replacement",
+        NA_character_,
+        role_clean
+      ),
+      min_ov_num   = suppressWarnings(as.numeric(min_override)),
+      min_ov_num   = if_else(!is.na(min_ov_num) & min_ov_num >= 0, min_ov_num, NA_real_)
+    ) |>
+    filter(!is.na(role_clean) | !is.na(min_ov_num)) |>
+    transmute(
+      team_name    = team_name,
+      player_name  = player_name,
+      role         = role_clean,
+      min_override = min_ov_num
+    )
+}
+
 compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, moves_df = NULL,
-                                                     sd_df = NULL, params = OFFSEASON_DEFAULTS) {
+                                                     sd_df = NULL, params = OFFSEASON_DEFAULTS,
+                                                     depth_chart_overrides_df = NULL) {
   prev_season    <- target_season - 1L
   player_ratings <- build_player_talent_ratings(asa_stats, target_season, params)
 
@@ -824,6 +895,54 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
       ) |>
       select(player_name, move_type, from_team, to_team, position, asa_pos, asa_last_min, asa_rating_g96,
              any_of(c("soccerdonna_mv_eur", "transfer_fee_usd", "rookie_tier", "role", "min_override", "notes")))
+  }
+
+  # 3b. Apply interactive depth-chart status / minute overrides (from 2027_Projected_Depth_Charts.xlsx)
+  if (!is.null(depth_chart_overrides_df) && nrow(depth_chart_overrides_df) > 0) {
+    dc_ov <- depth_chart_overrides_df |>
+      mutate(
+        team_name  = standardize_club_name(team_name),
+        player_key = normalize_player_key(player_name),
+        dc_role    = if_else(is.na(role) | !nzchar(trimws(as.character(role))), NA_character_, trimws(as.character(role))),
+        dc_min     = suppressWarnings(as.numeric(min_override)),
+        dc_min     = if_else(!is.na(dc_min) & dc_min >= 0, dc_min, NA_real_)
+      ) |>
+      filter(!is.na(dc_role) | !is.na(dc_min)) |>
+      group_by(team_name, player_key) |>
+      slice_tail(n = 1) |>
+      ungroup() |>
+      select(team_name, player_key, dc_role, dc_min)
+
+    if (nrow(dc_ov) > 0) {
+      matched_ov <- proj_rosters |>
+        inner_join(dc_ov, by = c("team_name", "player_key"))
+      if (nrow(matched_ov) > 0) {
+        ov_desc <- pmap_chr(
+          list(matched_ov$team_name, matched_ov$player_name, matched_ov$dc_role, matched_ov$dc_min),
+          function(tm, pn, rl, mn) {
+            tag <- c(
+              if (!is.na(rl)) rl else NULL,
+              if (!is.na(mn)) sprintf("min=%d", round(mn)) else NULL
+            )
+            sprintf("%s / %s [%s]", tm, pn, paste(tag, collapse = ", "))
+          }
+        )
+        message(sprintf("  [Overrides] Applied %d depth-chart override(s): %s",
+                        nrow(matched_ov), paste(ov_desc, collapse = "; ")))
+      }
+
+      proj_rosters <- proj_rosters |>
+        left_join(dc_ov, by = c("team_name", "player_key")) |>
+        mutate(
+          role = case_when(
+            !is.na(dc_role) & tolower(dc_role) == "auto" ~ NA_character_,
+            !is.na(dc_role)                              ~ dc_role,
+            TRUE                                         ~ role
+          ),
+          min_override = coalesce(dc_min, min_override)
+        ) |>
+        select(-dc_role, -dc_min)
+    }
   }
 
   # 4. Run depth-chart minute allocation per club

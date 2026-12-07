@@ -9,8 +9,10 @@ on:
     paths:
       - "model/2027_offseason_moves.xlsx"
       - "model/2027_offseason_moves.csv"
+      - "model/2027_Projected_Depth_Charts.xlsx"
       - "model/nwsl_prediction_model.R"
       - "model/nwsl_offseason_module.R"
+      - "model/test_depth_chart_overrides.R"
   workflow_dispatch:
     inputs:
       season:
@@ -65,22 +67,53 @@ jobs:
             }
           '
 
-      - name: Optional — Sync latest 2027_offseason_moves.xlsx from Google Sheets export URL
+      - name: Optional — Sync latest 2027_offseason_moves.xlsx from Google Drive
         env:
           MOVES_XLSX_URL: ${{ secrets.MOVES_XLSX_URL }}
         run: |
           if [ -n "$MOVES_XLSX_URL" ]; then
-            curl -fsSL "$MOVES_XLSX_URL" -o model/2027_offseason_moves.xlsx
+            if curl -fsSL "$MOVES_XLSX_URL" -o /tmp/moves_dl.xlsx && \
+               python3 -c "import zipfile; assert zipfile.is_zipfile('/tmp/moves_dl.xlsx')" 2>/dev/null; then
+              mv /tmp/moves_dl.xlsx model/2027_offseason_moves.xlsx
+              echo "Synced live 2027_offseason_moves.xlsx from MOVES_XLSX_URL."
+            else
+              echo "::warning::MOVES_XLSX_URL did not return a valid .xlsx (ensure Drive sharing is 'Anyone with the link: Viewer'). Using committed file."
+            fi
           else
             echo "MOVES_XLSX_URL secret not set; using committed model/2027_offseason_moves.xlsx."
           fi
 
+      - name: Optional — Sync latest 2027_Projected_Depth_Charts.xlsx from Google Drive
+        env:
+          DEPTH_CHART_URL: ${{ secrets.DEPTH_CHART_URL }}
+        run: |
+          if [ -n "$DEPTH_CHART_URL" ]; then
+            if curl -fsSL "$DEPTH_CHART_URL" -o /tmp/depth_charts_dl.xlsx && \
+               python3 -c "import zipfile; assert zipfile.is_zipfile('/tmp/depth_charts_dl.xlsx')" 2>/dev/null; then
+              mv /tmp/depth_charts_dl.xlsx model/2027_Projected_Depth_Charts.xlsx
+              echo "Synced live 2027_Projected_Depth_Charts.xlsx from DEPTH_CHART_URL."
+            else
+              echo "::warning::DEPTH_CHART_URL did not return a valid .xlsx (ensure Drive sharing is 'Anyone with the link: Viewer'). Using committed file."
+            fi
+          else
+            echo "DEPTH_CHART_URL secret not set; using committed model/2027_Projected_Depth_Charts.xlsx."
+          fi
+
+      - name: Verify depth-chart status override ingestion & allocation
+        run: |
+          R_LIBS_USER=~/R/library Rscript model/test_depth_chart_overrides.R
+
       - name: Run NWSL Prediction Model
         run: |
           SEASON="${{ github.event.inputs.season || '2027' }}"
+          OVERRIDES_FLAG=""
+          if [ -f "model/${SEASON}_Projected_Depth_Charts.xlsx" ]; then
+            OVERRIDES_FLAG="--overrides=model/${SEASON}_Projected_Depth_Charts.xlsx"
+          fi
           R_LIBS_USER=~/R/library Rscript model/nwsl_prediction_model.R \
             --season="${SEASON}" \
-            --output-dir=outputs_latest
+            --output-dir=outputs_latest \
+            ${OVERRIDES_FLAG}
 
       - name: Export JSON & Logos for GitHub Pages (docs/)
         run: |
