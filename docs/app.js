@@ -92,8 +92,13 @@
     return `assets/logos/${slug}.png`;
   }
 
+  function hasValidArchive() {
+    const a = state.data && state.data.archive;
+    return Boolean(a && a.season && a.mode && Array.isArray(a.teams) && a.teams.length > 0);
+  }
+
   function currentBundle() {
-    if (state.activeKey === "archive" && state.data.archive) return state.data.archive;
+    if (state.activeKey === "archive" && hasValidArchive()) return state.data.archive;
     return state.data.primary;
   }
 
@@ -190,13 +195,15 @@
     btnPrimary.addEventListener("click", () => {
       state.activeKey = "primary";
       state.sortCol = null;
+      closeDrawer();
       updateSeasonButtons();
       renderAllActive();
     });
     btnArchive.addEventListener("click", () => {
-      if (!state.data.archive) return;
+      if (!hasValidArchive()) return;
       state.activeKey = "archive";
       state.sortCol = null;
+      closeDrawer();
       updateSeasonButtons();
       renderAllActive();
     });
@@ -234,7 +241,7 @@
 
   function updateSeasonButtons() {
     const p = state.data.primary;
-    const a = state.data.archive;
+    const a = hasValidArchive() ? state.data.archive : null;
     const btnP = document.getElementById("btn-season-primary");
     const btnA = document.getElementById("btn-season-archive");
 
@@ -249,6 +256,7 @@
       btnA.classList.toggle("active", state.activeKey === "archive");
     } else {
       btnA.hidden = true;
+      if (state.activeKey === "archive") state.activeKey = "primary";
     }
 
     const b = currentBundle();

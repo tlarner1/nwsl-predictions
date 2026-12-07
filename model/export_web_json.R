@@ -23,7 +23,8 @@ parse_args <- function() {
     model_dir       = "outputs_2027",
     out_json        = "docs/data/model_data.json",
     logos_dest      = "docs/assets/logos",
-    archive_reg_dir = NULL
+    archive_reg_dir = NULL,
+    archive_json    = NULL
   )
   for (a in args) {
     if (startsWith(a, "--season="))          res$season          <- as.integer(sub("^--season=", "", a))
@@ -31,6 +32,7 @@ parse_args <- function() {
     if (startsWith(a, "--out-json="))        res$out_json        <- sub("^--out-json=", "", a)
     if (startsWith(a, "--logos-dest="))      res$logos_dest      <- sub("^--logos-dest=", "", a)
     if (startsWith(a, "--archive-reg-dir=")) res$archive_reg_dir <- sub("^--archive-reg-dir=", "", a)
+    if (startsWith(a, "--archive-json="))    res$archive_json    <- sub("^--archive-json=", "", a)
   }
   res
 }
@@ -240,6 +242,13 @@ build_season_bundle <- function(season, dir_path) {
   )
 }
 
+is_valid_archive_bundle <- function(x) {
+  if (!is.list(x) || is.null(x$season) || is.null(x$mode) || is.null(x$teams)) {
+    return(FALSE)
+  }
+  if (is.data.frame(x$teams)) nrow(x$teams) > 0 else length(x$teams) > 0
+}
+
 main <- function() {
   opts <- parse_args()
   dir.create(dirname(opts$out_json), recursive = TRUE, showWarnings = FALSE)
@@ -257,6 +266,30 @@ main <- function() {
   archive <- NULL
   if (!is.null(opts$archive_reg_dir) && dir.exists(opts$archive_reg_dir)) {
     archive <- tryCatch(build_season_bundle(opts$season - 1L, opts$archive_reg_dir), error = function(e) NULL)
+  }
+  if (!is_valid_archive_bundle(archive)) {
+    arch_json_path <- if (!is.null(opts$archive_json)) {
+      opts$archive_json
+    } else {
+      file.path(dirname(opts$out_json), sprintf("archive_%d.json", opts$season - 1L))
+    }
+    if (file.exists(arch_json_path)) {
+      cand <- tryCatch(read_json(arch_json_path, simplifyVector = FALSE), error = function(e) NULL)
+      if (is_valid_archive_bundle(cand)) {
+        archive <- cand
+        message(sprintf("Loaded %d archive replay from %s", archive$season, arch_json_path))
+      }
+    }
+  }
+  if (!is_valid_archive_bundle(archive) && file.exists(opts$out_json)) {
+    existing <- tryCatch(read_json(opts$out_json, simplifyVector = FALSE), error = function(e) NULL)
+    if (is.list(existing) && is_valid_archive_bundle(existing$archive)) {
+      archive <- existing$archive
+      message(sprintf("Preserved existing %d archive replay from %s", archive$season, opts$out_json))
+    }
+  }
+  if (!is_valid_archive_bundle(archive)) {
+    archive <- NULL
   }
 
   payload <- list(
@@ -295,10 +328,11 @@ main <- function() {
     archive = archive
   )
 
-  write_json(payload, opts$out_json, auto_unbox = TRUE, na = "null", pretty = FALSE)
+  write_json(payload, opts$out_json, auto_unbox = TRUE, na = "null", null = "null", pretty = FALSE)
   sz <- round(file.info(opts$out_json)$size / 1024, 1)
-  message(sprintf("Exported %s (%.1f KB | season=%d, mode=%s, teams=%d, moves=%d)",
-                  opts$out_json, sz, primary$season, primary$mode, nrow(primary$teams), nrow(primary$moves)))
+  arch_info <- if (is_valid_archive_bundle(archive)) sprintf(", archive=%d", archive$season) else ", archive=none"
+  message(sprintf("Exported %s (%.1f KB | season=%d, mode=%s, teams=%d, moves=%d%s)",
+                  opts$out_json, sz, primary$season, primary$mode, nrow(primary$teams), nrow(primary$moves), arch_info))
 }
 
 main()
