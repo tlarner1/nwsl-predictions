@@ -532,6 +532,14 @@ compute_elo_ratings <- function(games_xg, active_teams, cfg) {
         end_bElo = 0.5 * (end_bO + end_bD)
       )
 
+      # Resolve Elo-Aligned Talent Continuity & reversion rate using end_prev_snap when available
+      if (all(c("pos_continuity_pct", "neg_continuity_pct", "raw_continuity_pct") %in% names(adj))) {
+        if (exists("apply_aligned_reversion", mode = "function")) {
+          off_params <- if (exists("OFFSEASON_DEFAULTS")) OFFSEASON_DEFAULTS else list(base_reversion = rev_w, cont_slope = 0.75)
+          adj <- apply_aligned_reversion(adj, end_prev_elo = end_prev_snap, params = off_params)
+        }
+      }
+
       # Per-team continuity-weighted reversion if provided; fallback to cfg$season_reversion
       rev_vec <- setNames(rep(rev_w, length(all_teams)), all_teams)
       if ("reversion_rate" %in% names(adj)) {
@@ -1707,7 +1715,7 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
     gt() |>
     tab_header(
       title    = md(sprintf("**%d NWSL Preseason Power Rankings**", cfg$season)),
-      subtitle = sprintf("Continuity-Reverted Elo + 3-Year ASA g+ Depth Charts | As of %s", format_human_date(as_of_date))
+      subtitle = sprintf("Elo-Aligned Continuity Reversion + 3-Year ASA g+ Depth Charts | As of %s", format_human_date(as_of_date))
     ) |>
     gt_img_rows(columns = logo_src, img_source = if (use_local) "local" else "web", height = 26) |>
     fmt_number(columns = c(end_disp, off_disp, def_disp, ovr_disp), decimals = 1) |>
@@ -1735,7 +1743,7 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
       logo_src       = "",
       Team           = "Club",
       end_disp       = sprintf("End %d", cfg$season - 1L),
-      continuity_pct = "Ret. Min",
+      continuity_pct = "Talent Cont.",
       roster_adj     = "Roster Adj",
       off_disp       = "Off. Elo",
       def_disp       = "Def. Elo",
@@ -1756,12 +1764,21 @@ run_preseason_mode <- function(rnk, off_res, team_info, cfg, as_of_date, out_dir
 
   if (!is.null(off_res)) {
     pre_df <- pre_df |>
-      left_join(off_res$team_adjustments |> select(Team, continuity_pct, reversion_rate, squad_O, squad_D, d_O_Elo, d_D_Elo),
-                by = "Team")
+      left_join(
+        off_res$team_adjustments |>
+          select(Team, any_of(c("continuity_pct", "raw_continuity_pct", "pos_continuity_pct",
+                                "neg_continuity_pct", "reversion_rate",
+                                "prev_squad_O", "prev_squad_D", "squad_O", "squad_D",
+                                "net_O_goals", "net_D_goals", "d_O_Elo", "d_D_Elo"))),
+        by = "Team"
+      )
   } else {
     pre_df <- pre_df |>
-      mutate(continuity_pct = NA_real_, reversion_rate = cfg$season_reversion,
-             squad_O = 0, squad_D = 0, d_O_Elo = 0, d_D_Elo = 0)
+      mutate(continuity_pct = NA_real_, raw_continuity_pct = NA_real_,
+             pos_continuity_pct = NA_real_, neg_continuity_pct = NA_real_,
+             reversion_rate = cfg$season_reversion,
+             squad_O = 0, squad_D = 0, net_O_goals = 0, net_D_goals = 0,
+             d_O_Elo = 0, d_D_Elo = 0)
   }
 
   pre_df <- pre_df |> arrange(desc(b_Elo))
@@ -1896,6 +1913,15 @@ main <- function(cfg = CONFIG) {
   # 4. Compute Elo Ratings & optional K optimization
   rnk <- compute_elo_ratings(games_xg, active_teams, cfg)
   write.xlsx(rnk, file.path(out_dir, sprintf("Current %d Elo Ratings.xlsx", cfg$season)))
+
+  # Resolve Elo-Aligned Talent Continuity on off_res$team_adjustments using end-of-prior-season Elo
+  if (!is.null(off_res) && exists("apply_aligned_reversion", mode = "function")) {
+    off_res$team_adjustments <- apply_aligned_reversion(
+      off_res$team_adjustments,
+      end_prev_elo = attr(rnk, "end_prev_elo"),
+      params       = off_res$params
+    )
+  }
 
   # Export inspectable offseason depth-chart workbook (with End-of-Prior vs Projected Elo)
   if (!is.null(off_res)) {

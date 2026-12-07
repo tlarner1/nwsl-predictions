@@ -3,9 +3,13 @@
 # NWSL Offseason Roster, Position-Scaled g+, Soccerdonna Bridge & Depth-Chart Module
 # ==============================================================================
 # Empirically calibrated & LOSO cross-validated on 2022-2026 NWSL seasons:
-#   - Pre_O_Elo_i = (1 - r_i) * End_O_Elo_i + r_i * 1000 + 3.5 * Squad_O_i
-#   - Pre_D_Elo_i = (1 - r_i) * End_D_Elo_i + r_i * 1000 + 1.5 * Squad_D_i
-#   - r_i = 0.25 + 0.50 * (mean_continuity - continuity_i), clamped to [0.10, 0.60]
+#   - Pre_O_Elo_i = (1 - r_i) * End_O_Elo_i + r_i * 1000 + d_O_Elo_i
+#   - Pre_D_Elo_i = (1 - r_i) * End_D_Elo_i + r_i * 1000 + d_D_Elo_i
+#   - d_O_Elo_i = centered(3.5 * Squad_O_i + 1.50 * Net_O_i)
+#   - d_D_Elo_i = centered(1.5 * Squad_D_i + 0.75 * Net_D_i)
+#   - r_i = 0.25 + 0.75 * (mean_aligned_cont - aligned_cont_i), clamped to [0.10, 0.60]
+#     where aligned_cont_i uses positive-talent retention (g+/96 > -0.025) for clubs
+#     ending >= 1000 Elo and negative-drag retention (g+/96 < +0.025) for clubs < 1000
 #   - Expansion clubs: 975 + 2.0 * Squad_O_i / Squad_D_i
 #
 # Player valuation sources:
@@ -107,11 +111,15 @@ OFFSEASON_DEFAULTS <- list(
   ),
 
   # Empirically calibrated preseason conversion & reversion parameters (2022-2026 CV)
-  base_reversion    = 0.25, # Base offseason mean reversion (down from 1/3)
-  cont_slope        = 0.50, # Continuity slope: rev_i = base_rev + slope * (mean_c - c_i)
-  elo_per_squad_O   = 3.50, # Elo points per 1.0 projected Squad_O (r = 0.51 with xGF)
-  elo_per_squad_D   = 1.50, # Elo points per 1.0 projected Squad_D (r = 0.33 with -xGA)
-  exp_elo_per_squad = 2.00, # Expansion club Elo per 1.0 projected Squad_O / Squad_D
+  base_reversion    = 0.25,  # Base offseason mean reversion (down from 1/3)
+  cont_slope        = 0.75,  # Elo-aligned continuity slope: rev_i = base_rev + slope * (mean_c - c_i)
+  cont_talent_band  = 0.025, # Talent band around 0 g+/96 (matches |replacement_g96|):
+                             #   pos weight = max(0, rating_g96 + band); neg weight = max(0, band - rating_g96)
+  elo_per_squad_O   = 3.50,  # Elo points per 1.0 projected Squad_O (r = 0.51 with xGF)
+  elo_per_squad_D   = 1.50,  # Elo points per 1.0 projected Squad_D (r = 0.33 with -xGA)
+  elo_per_net_O     = 1.50,  # Elo points per 1.0 net YoY offensive roster upgrade (Squad_O - Prev_Squad_O)
+  elo_per_net_D     = 0.75,  # Elo points per 1.0 net YoY defensive roster upgrade (Squad_D - Prev_Squad_D)
+  exp_elo_per_squad = 2.00,  # Expansion club Elo per 1.0 projected Squad_O / Squad_D
 
   # Keep NWSL players 100% ASA g+ for consistency (MV bridge used only for external transfers)
   def_mv_blend   = 0.0,
@@ -627,6 +635,7 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
 
 project_team_depth_chart <- function(team_roster_df, params = OFFSEASON_DEFAULTS) {
   groups <- names(params$group_budgets)
+  band   <- params$cont_talent_band %||% 0.025
 
   allocated <- map_dfr(groups, function(g) {
     sub <- team_roster_df |> filter(pos_group == g)
@@ -636,20 +645,36 @@ project_team_depth_chart <- function(team_roster_df, params = OFFSEASON_DEFAULTS
 
   summary_df <- allocated |>
     summarise(
-      squad_O        = sum((proj_min / 96) * off_g96, na.rm = TRUE),
-      squad_D        = sum((proj_min / 96) * def_g96, na.rm = TRUE),
-      squad_total    = squad_O + squad_D,
-      total_min      = sum(proj_min, na.rm = TRUE),
+      squad_O            = sum((proj_min / 96) * off_g96, na.rm = TRUE),
+      squad_D            = sum((proj_min / 96) * def_g96, na.rm = TRUE),
+      squad_total        = squad_O + squad_D,
+      total_min          = sum(proj_min, na.rm = TRUE),
       # Cap each returning player's continuity credit at their prior-year minutes with the club
       # so a 300-min backup replacing a departed 2,700-min starter properly lowers continuity_pct!
-      returning_min  = sum(pmin(proj_min[is_returning], prior_team_min[is_returning]), na.rm = TRUE),
-      continuity_pct = returning_min / total_min
+      returning_min      = sum(pmin(proj_min[is_returning], prior_team_min[is_returning]), na.rm = TRUE),
+      raw_continuity_pct = returning_min / total_min,
+      # Quality-weighted retention numerators (paired with prior-season club denominators):
+      #   pos_credit weights above-replacement talent: max(0, rating_g96 + band)
+      #   neg_credit weights sub-par / drag minutes:   max(0, band - rating_g96)
+      ret_pos_credit     = sum(
+        pmin(proj_min[is_returning], prior_team_min[is_returning]) *
+          pmax(0, rating_g96[is_returning] + band),
+        na.rm = TRUE
+      ),
+      ret_neg_credit     = sum(
+        pmin(proj_min[is_returning], prior_team_min[is_returning]) *
+          pmax(0, band - rating_g96[is_returning]),
+        na.rm = TRUE
+      ),
+      continuity_pct     = raw_continuity_pct
     )
 
   list(depth_chart = allocated, summary = summary_df)
 }
 
 compute_actual_squad_strength <- function(asa_stats, player_ratings, prev_season, params = OFFSEASON_DEFAULTS) {
+  band <- params$cont_talent_band %||% 0.025
+
   prev_mins <- asa_stats |>
     filter(season == prev_season, minutes_played > 0) |>
     group_by(team_name, player_id, player_name) |>
@@ -671,10 +696,12 @@ compute_actual_squad_strength <- function(asa_stats, player_ratings, prev_season
     group_by(team_name) |>
     mutate(norm_min = minutes_played * (sum(params$group_budgets) / sum(minutes_played))) |>
     summarise(
-      prev_squad_O = sum((norm_min / 96) * off_g96, na.rm = TRUE),
-      prev_squad_D = sum((norm_min / 96) * def_g96, na.rm = TRUE),
-      prev_total   = prev_squad_O + prev_squad_D,
-      .groups      = "drop"
+      prev_squad_O   = sum((norm_min / 96) * off_g96, na.rm = TRUE),
+      prev_squad_D   = sum((norm_min / 96) * def_g96, na.rm = TRUE),
+      prev_total     = prev_squad_O + prev_squad_D,
+      prev_pos_denom = sum(minutes_played * pmax(0, rating_g96 + band), na.rm = TRUE),
+      prev_neg_denom = sum(minutes_played * pmax(0, band - rating_g96), na.rm = TRUE),
+      .groups        = "drop"
     )
 }
 
@@ -962,24 +989,37 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
   team_proj <- map_dfr(club_outputs, "summary") |>
     left_join(prev_strength, by = "team_name") |>
     mutate(
-      is_expansion = is.na(prev_squad_O),
-      net_O_goals  = if_else(is_expansion, squad_O, squad_O - prev_squad_O),
-      net_D_goals  = if_else(is_expansion, squad_D, squad_D - prev_squad_D)
+      is_expansion       = is.na(prev_squad_O),
+      net_O_goals        = if_else(is_expansion, squad_O, squad_O - prev_squad_O),
+      net_D_goals        = if_else(is_expansion, squad_D, squad_D - prev_squad_D),
+      pos_continuity_pct = if_else(
+        !is_expansion & !is.na(prev_pos_denom) & prev_pos_denom > 1e-6,
+        pmin(1.0, pmax(0.0, ret_pos_credit / prev_pos_denom)),
+        raw_continuity_pct
+      ),
+      neg_continuity_pct = if_else(
+        !is_expansion & !is.na(prev_neg_denom) & prev_neg_denom > 1e-6,
+        pmin(1.0, pmax(0.0, ret_neg_credit / prev_neg_denom)),
+        raw_continuity_pct
+      )
     )
 
-  # Compute continuity-weighted mean reversion rate r_i = 0.25 + 0.50 * (mean_c - c_i)
-  mean_cont <- mean(team_proj$continuity_pct[!team_proj$is_expansion], na.rm = TRUE)
-  if (is.na(mean_cont)) mean_cont <- 0.74
+  # Squad level + YoY net roster upgrade Elo adjustment (zero-centered across returning clubs)
+  elo_net_O <- params$elo_per_net_O %||% 0.0
+  elo_net_D <- params$elo_per_net_D %||% 0.0
 
   team_proj <- team_proj |>
     mutate(
-      reversion_rate = if_else(
+      raw_d_O_Elo = if_else(
         is_expansion,
-        NA_real_,
-        pmin(0.60, pmax(0.10, params$base_reversion + params$cont_slope * (mean_cont - continuity_pct)))
+        params$exp_elo_per_squad * squad_O,
+        params$elo_per_squad_O * squad_O + elo_net_O * net_O_goals
       ),
-      raw_d_O_Elo = if_else(is_expansion, params$exp_elo_per_squad * squad_O, params$elo_per_squad_O * squad_O),
-      raw_d_D_Elo = if_else(is_expansion, params$exp_elo_per_squad * squad_D, params$elo_per_squad_D * squad_D)
+      raw_d_D_Elo = if_else(
+        is_expansion,
+        params$exp_elo_per_squad * squad_D,
+        params$elo_per_squad_D * squad_D + elo_net_D * net_D_goals
+      )
     )
 
   # Zero-center returning clubs' squad Elo adjustments so league average stays anchored
@@ -993,9 +1033,14 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
       d_O_Elo = if_else(is_expansion, raw_d_O_Elo, raw_d_O_Elo - ret_mO),
       d_D_Elo = if_else(is_expansion, raw_d_D_Elo, raw_d_D_Elo - ret_mD)
     ) |>
-    select(Team = team_name, is_expansion, continuity_pct, reversion_rate,
+    select(Team = team_name, is_expansion, continuity_pct, raw_continuity_pct,
+           pos_continuity_pct, neg_continuity_pct, prev_pos_denom, prev_neg_denom,
            prev_squad_O, prev_squad_D, squad_O, squad_D, net_O_goals, net_D_goals,
-           d_O_Elo, d_D_Elo) |>
+           d_O_Elo, d_D_Elo)
+
+  # Initial reversion fallback (raw continuity) until end-of-prior-season Elo resolves
+  # Elo-aligned continuity via apply_aligned_reversion() inside compute_elo_ratings().
+  team_proj <- apply_aligned_reversion(team_proj, end_prev_elo = NULL, params = params) |>
     arrange(desc(d_O_Elo + d_D_Elo))
 
   list(
@@ -1008,11 +1053,63 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
   )
 }
 
+# Resolve Elo-Aligned Talent Continuity & Reversion Rate once End-of-Prior-Season Elo is known:
+#   - Clubs ending >= 1000 Elo use positive-talent retention (g+/96 > -0.025) so shedding
+#     below-replacement players does not penalize them, while losing stars increases reversion.
+#   - Clubs ending < 1000 Elo use sub-par/drag retention (g+/96 < +0.025) so dumping bad
+#     players speeds up upward reversion toward 1000, while losing stars does not give a bounce.
+apply_aligned_reversion <- function(team_adj, end_prev_elo = NULL, params = OFFSEASON_DEFAULTS) {
+  if (is.null(team_adj) || nrow(team_adj) == 0) return(team_adj)
+  if (!all(c("pos_continuity_pct", "neg_continuity_pct", "raw_continuity_pct") %in% names(team_adj))) {
+    return(team_adj)
+  }
+
+  df <- team_adj
+  has_elo <- !is.null(end_prev_elo) && nrow(end_prev_elo) > 0 && "end_bElo" %in% names(end_prev_elo)
+
+  if (has_elo) {
+    elo_lk <- end_prev_elo |>
+      mutate(Team = standardize_club_name(Team)) |>
+      select(Team, .end_bElo = end_bElo) |>
+      distinct(Team, .keep_all = TRUE)
+
+    df <- df |>
+      left_join(elo_lk, by = "Team") |>
+      mutate(
+        continuity_pct = case_when(
+          is_expansion       ~ raw_continuity_pct,
+          is.na(.end_bElo)   ~ raw_continuity_pct,
+          .end_bElo >= 1000  ~ pos_continuity_pct,
+          TRUE               ~ neg_continuity_pct
+        )
+      ) |>
+      select(-.end_bElo)
+  } else {
+    df <- df |>
+      mutate(continuity_pct = raw_continuity_pct)
+  }
+
+  mean_cont <- mean(df$continuity_pct[!df$is_expansion], na.rm = TRUE)
+  if (is.na(mean_cont)) mean_cont <- 0.77
+
+  base_rev <- params$base_reversion %||% 0.25
+  c_slope  <- params$cont_slope %||% 0.75
+
+  df |>
+    mutate(
+      reversion_rate = if_else(
+        is_expansion,
+        NA_real_,
+        pmin(0.60, pmax(0.10, base_rev + c_slope * (mean_cont - continuity_pct)))
+      )
+    )
+}
+
 # Export an inspectable 4-sheet workbook for preseason depth-chart auditing
 export_offseason_workbook <- function(off_res, out_path, end_prev_elo = NULL) {
   team_sheet <- off_res$team_adjustments
   if (!is.null(end_prev_elo)) {
-    team_sheet <- team_sheet |>
+    team_sheet <- apply_aligned_reversion(team_sheet, end_prev_elo = end_prev_elo, params = off_res$params) |>
       left_join(end_prev_elo, by = "Team") |>
       mutate(
         proj_pre_bO = if_else(is_expansion, 975 + d_O_Elo, end_bO * (1 - reversion_rate) + 1000 * reversion_rate + d_O_Elo),

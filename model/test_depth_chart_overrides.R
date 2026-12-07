@@ -133,4 +133,40 @@ m_auto <- setNames(res_auto$proj_min, res_auto$player_name)
 assert_near(m_auto[["Sarah Gorden"]], 523, 1.5, "Auto should revert Sarah Gorden to baseline 523 min")
 
 unlink(tmp_xlsx)
-message("ALL DEPTH-CHART OVERRIDE TESTS PASSED!")
+
+message("=== [Test 5] Elo-Aligned Talent Continuity & Reversion ===")
+# Good club (>= 1000) sheds bad player -> keeps 100% positive talent -> low reversion
+# Good club (>= 1000) loses star -> drops positive talent -> high reversion
+# Bad club  (< 1000) sheds bad players -> drops neg retention -> high upward reversion
+# Bad club  (< 1000) loses star, keeps bad players -> keeps high neg retention -> low reversion
+mock_adj <- tibble(
+  Team               = c("Good Shed Bad", "Good Lost Star", "Bad Shed Bad", "Bad Lost Star"),
+  is_expansion       = c(FALSE, FALSE, FALSE, FALSE),
+  raw_continuity_pct = c(0.80, 0.80, 0.65, 0.90),
+  pos_continuity_pct = c(0.98, 0.60, 0.85, 0.65),
+  neg_continuity_pct = c(0.50, 0.92, 0.45, 0.92),
+  continuity_pct     = c(0.80, 0.80, 0.65, 0.90)
+)
+mock_elo <- tibble(
+  Team     = c("Good Shed Bad", "Good Lost Star", "Bad Shed Bad", "Bad Lost Star"),
+  end_bElo = c(1035, 1035, 920, 965)
+)
+aligned_res <- apply_aligned_reversion(mock_adj, end_prev_elo = mock_elo, params = OFFSEASON_DEFAULTS)
+c_map <- setNames(aligned_res$continuity_pct, aligned_res$Team)
+r_map <- setNames(aligned_res$reversion_rate, aligned_res$Team)
+
+assert_near(c_map[["Good Shed Bad"]],  0.98, 1e-6, "Good club uses pos_continuity_pct")
+assert_near(c_map[["Good Lost Star"]], 0.60, 1e-6, "Good club losing star uses pos_continuity_pct")
+assert_near(c_map[["Bad Shed Bad"]],   0.45, 1e-6, "Bad club uses neg_continuity_pct")
+assert_near(c_map[["Bad Lost Star"]],  0.92, 1e-6, "Bad club losing star uses neg_continuity_pct")
+assert_true(r_map[["Good Shed Bad"]] < r_map[["Good Lost Star"]],
+            "Good club shedding bad player must revert LESS than good club losing star")
+assert_true(r_map[["Bad Shed Bad"]] > r_map[["Bad Lost Star"]],
+            "Bad club dumping bad players must revert MORE toward 1000 than bad club keeping bad players")
+message(sprintf("  Verified aligned continuity: GoodShedBad=%.0f%% (rev=%.1f%%), GoodLostStar=%.0f%% (rev=%.1f%%), BadShedBad=%.0f%% (rev=%.1f%%), BadLostStar=%.0f%% (rev=%.1f%%)",
+                c_map[["Good Shed Bad"]]*100, r_map[["Good Shed Bad"]]*100,
+                c_map[["Good Lost Star"]]*100, r_map[["Good Lost Star"]]*100,
+                c_map[["Bad Shed Bad"]]*100, r_map[["Bad Shed Bad"]]*100,
+                c_map[["Bad Lost Star"]]*100, r_map[["Bad Lost Star"]]*100))
+
+message("ALL DEPTH-CHART OVERRIDE & ALIGNED CONTINUITY TESTS PASSED!")
