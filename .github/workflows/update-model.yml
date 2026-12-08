@@ -135,6 +135,7 @@ jobs:
           R_LIBS_USER=~/R/library Rscript model/nwsl_prediction_model.R \
             --season="${SEASON}" \
             --output-dir=outputs_latest \
+            --skip-png \
             ${OVERRIDES_FLAG}
 
       - name: Export JSON & Logos for GitHub Pages (docs/)

@@ -84,6 +84,7 @@ CONFIG <- list(
 
   # Optional features
   run_k_optimization   = FALSE,         # Set TRUE to run K-factor MAE optimization plot
+  skip_png             = FALSE,         # Set TRUE (or pass --skip-png) to skip headless Chrome gt PNG exports
   show_eliminated_playoff_teams = TRUE, # Show eliminated QF/SF teams below cutline
   fbref_fallback_file  = NULL,          # Optional path to FBRef Schedule.xlsx if offline
 
@@ -94,7 +95,7 @@ CONFIG <- list(
 # Optional CLI overrides:
 #   Rscript nwsl_prediction_model.R [--season=2027] [--as-of=2026-10-26]
 #     [--output-dir=out] [--moves=2027_offseason_moves.xlsx]
-#     [--overrides=2027_Projected_Depth_Charts.xlsx] [--no-offseason] [--optimize-k]
+#     [--overrides=2027_Projected_Depth_Charts.xlsx] [--no-offseason] [--optimize-k] [--skip-png]
 parse_cli_args <- function(cfg) {
   args <- commandArgs(trailingOnly = TRUE)
   for (arg in args) {
@@ -116,6 +117,8 @@ parse_cli_args <- function(cfg) {
       cfg$use_offseason_model <- FALSE
     } else if (arg == "--optimize-k") {
       cfg$run_k_optimization <- TRUE
+    } else if (arg == "--skip-png") {
+      cfg$skip_png <- TRUE
     }
   }
   cfg
@@ -1421,7 +1424,14 @@ render_predictions_table <- function(final_results, team_info, cfg, subtitle_txt
     ) |>
     gt_theme_538(quiet = TRUE)
 
-  gtsave(gt_tbl, file.path(out_dir, sprintf("%d_Predictions_Table.png", cfg$season)), vwidth = 1100)
+  if (isTRUE(cfg$skip_png)) {
+    message("      Skipping Predictions PNG table render (--skip-png).")
+    return(invisible(NULL))
+  }
+  tryCatch(
+    gtsave(gt_tbl, file.path(out_dir, sprintf("%d_Predictions_Table.png", cfg$season)), vwidth = 1100),
+    error = function(e) warning(sprintf("Skipping Predictions PNG table render (Chrome/webshot2 error): %s", e$message))
+  )
 }
 
 render_elo_landscape <- function(results_df, cfg, subtitle_txt, out_dir) {
@@ -1532,7 +1542,14 @@ render_playoff_table <- function(playoff_results, team_info, cfg, stage_label, a
       )
   }
 
-  gtsave(gt_tbl, file.path(out_dir, sprintf("%d_Playoff_Probabilities_Table.png", cfg$season)), vwidth = 1200)
+  if (isTRUE(cfg$skip_png)) {
+    message("      Skipping Playoff PNG table render (--skip-png).")
+    return(invisible(NULL))
+  }
+  tryCatch(
+    gtsave(gt_tbl, file.path(out_dir, sprintf("%d_Playoff_Probabilities_Table.png", cfg$season)), vwidth = 1200),
+    error = function(e) warning(sprintf("Skipping Playoff PNG table render (Chrome/webshot2 error): %s", e$message))
+  )
 }
 
 render_playoff_scoreline_heatmaps <- function(po_odds, cfg, stage_label, out_dir) {
@@ -1761,6 +1778,10 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
     ) |>
     gt_theme_538(quiet = TRUE)
 
+  if (isTRUE(cfg$skip_png)) {
+    message("      Skipping Preseason PNG table render (--skip-png).")
+    return(invisible(NULL))
+  }
   tryCatch(
     gtsave(gt_tbl, file.path(out_dir, sprintf("%d_Preseason_Rankings_Table.png", cfg$season)), vwidth = 1100),
     error = function(e) warning(sprintf("Skipping Preseason PNG table render (Chrome/webshot2 error): %s", e$message))
