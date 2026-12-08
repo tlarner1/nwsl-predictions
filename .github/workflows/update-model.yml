@@ -2,8 +2,8 @@ name: Update NWSL Prediction Model & Website
 
 on:
   schedule:
-    # Twice daily (9:30 AM PT & 5:30 PM PT during standard time / 10:30 AM & 6:30 PM PDT)
-    - cron: "30 1,17 * * *"
+    # Twice daily at off-peak minute :13 (9:13 AM & 5:13 PM PST / 10:13 AM & 6:13 PM PDT)
+    - cron: "13 1,17 * * *"
   push:
     branches: [main]
     paths:
