@@ -108,6 +108,7 @@ build_season_bundle <- function(season, dir_path) {
         off_disp    = round(O_Elo_Disp, 1),
         def_disp    = round(D_Elo_Disp, 1),
         ovr_disp    = round(0.5 * (O_Elo_Disp + D_Elo_Disp), 1),
+        elo_change  = round(ovr_disp - end_disp, 1),
         roster_adj  = round(0.5 * (coalesce(d_O_Elo, 0) + coalesce(d_D_Elo, 0)) / 10, 2),
         anchor_disp = round(0.5 * (coalesce(anchor_O_Elo, 0) + coalesce(anchor_D_Elo, 0)) / 10, 2),
         inc_disp    = round(0.5 * (coalesce(inc_O_Elo, 0) + coalesce(inc_D_Elo, 0)) / 10, 2),
@@ -141,7 +142,7 @@ build_season_bundle <- function(season, dir_path) {
              roster_adj, anchor_disp, inc_disp, d_O_disp, d_D_disp,
              prior_O_disp, prior_D_disp, net_O_goals, net_D_goals, net_goals,
              inc_cf_O, inc_cf_D, inc_cf_goals,
-             off_disp, def_disp, ovr_disp,
+             off_disp, def_disp, ovr_disp, elo_change,
              bO_Elo, bD_Elo, b_Elo, xO_Elo, xD_Elo, rO_Elo, rD_Elo)
     teams_tbl <- pre_df
   } else if (mode == "regular_season") {

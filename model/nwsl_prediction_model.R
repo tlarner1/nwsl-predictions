@@ -1732,9 +1732,10 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
       off_disp = O_Elo_Disp,
       def_disp = D_Elo_Disp,
       ovr_disp = 0.5 * (O_Elo_Disp + D_Elo_Disp),
+      elo_change = round(ovr_disp, 1) - round(end_disp, 1),
       roster_adj = 0.5 * (coalesce(d_O_Elo, 0) + coalesce(d_D_Elo, 0)) / 10
     ) |>
-    select(rank_num, logo_src, Team, end_disp, continuity_pct, roster_adj, off_disp, def_disp, ovr_disp)
+    select(rank_num, logo_src, Team, end_disp, continuity_pct, roster_adj, off_disp, def_disp, ovr_disp, elo_change)
 
   use_local <- all(!is.na(tbl_df$logo_src) & file.exists(tbl_df$logo_src))
 
@@ -1746,7 +1747,7 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
     ) |>
     gt_img_rows(columns = logo_src, img_source = if (use_local) "local" else "web", height = 26) |>
     fmt_number(columns = c(end_disp, off_disp, def_disp, ovr_disp), decimals = 1) |>
-    fmt_number(columns = roster_adj, decimals = 1, force_sign = TRUE) |>
+    fmt_number(columns = c(roster_adj, elo_change), decimals = 1, force_sign = TRUE) |>
     fmt_percent(columns = continuity_pct, decimals = 0) |>
     data_color(
       columns = ovr_disp,
@@ -1759,6 +1760,12 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
               locations = cells_body(columns = roster_adj, rows = roster_adj < -0.05)) |>
     tab_style(style = cell_text(color = "gray50"),
               locations = cells_body(columns = roster_adj, rows = abs(roster_adj) <= 0.05)) |>
+    tab_style(style = cell_text(color = "forestgreen", weight = "bold"),
+              locations = cells_body(columns = elo_change, rows = elo_change > 0.05)) |>
+    tab_style(style = cell_text(color = "firebrick", weight = "bold"),
+              locations = cells_body(columns = elo_change, rows = elo_change < -0.05)) |>
+    tab_style(style = cell_text(color = "gray50"),
+              locations = cells_body(columns = elo_change, rows = abs(elo_change) <= 0.05)) |>
     tab_style(style = cell_text(weight = "bold"),
               locations = cells_body(columns = c(rank_num, Team, ovr_disp))) |>
     tab_style(
@@ -1774,7 +1781,8 @@ render_preseason_table <- function(pre_df, team_info, cfg, as_of_date, out_dir) 
       roster_adj     = "Roster Adj",
       off_disp       = "Off. Elo",
       def_disp       = "Def. Elo",
-      ovr_disp       = sprintf("Proj %d", cfg$season)
+      ovr_disp       = sprintf("Proj %d", cfg$season),
+      elo_change     = sprintf("+/- vs %d", cfg$season - 1L)
     ) |>
     gt_theme_538(quiet = TRUE)
 

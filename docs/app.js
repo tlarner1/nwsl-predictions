@@ -436,17 +436,31 @@
       .join("");
   }
 
-  function getTableColumns(mode) {
+  function getEloChange(t) {
+    if (t.elo_change != null && !Number.isNaN(Number(t.elo_change))) {
+      const v = Number(t.elo_change);
+      return Math.abs(v) < 1e-6 ? 0 : v;
+    }
+    if (t.ovr_disp != null && t.end_disp != null) {
+      const v = Number((Number(t.ovr_disp) - Number(t.end_disp)).toFixed(1));
+      return Math.abs(v) < 1e-6 ? 0 : v;
+    }
+    return null;
+  }
+
+  function getTableColumns(mode, season = 2027) {
+    const prevSeason = season - 1;
     if (mode === "preseason") {
       return [
         { key: "rank", label: "#", align: "left", defaultDir: "asc" },
         { key: "team", label: "Club", align: "left", defaultDir: "asc" },
-        { key: "end_disp", label: "End 2026", defaultDir: "desc" },
+        { key: "end_disp", label: `End ${prevSeason}`, defaultDir: "desc" },
         { key: "continuity_pct", label: "Talent Cont.", defaultDir: "desc" },
         { key: "roster_adj", label: "Roster Adj", defaultDir: "desc" },
         { key: "off_disp", label: "Off. Elo", defaultDir: "desc", groupStart: true },
         { key: "def_disp", label: "Def. Elo", defaultDir: "desc" },
-        { key: "ovr_disp", label: "Proj 2027", defaultDir: "desc", groupStart: true },
+        { key: "ovr_disp", label: `Proj ${season}`, defaultDir: "desc", groupStart: true },
+        { key: "elo_change", label: `+/- vs ${prevSeason}`, defaultDir: "desc" },
       ];
     }
     if (mode === "regular_season") {
@@ -476,7 +490,7 @@
   }
 
   function renderRankingsTable(bundle) {
-    const cols = getTableColumns(bundle.mode);
+    const cols = getTableColumns(bundle.mode, bundle.season);
     const hasDepth = bundle.depth_charts && Object.keys(bundle.depth_charts).length > 0;
     const isPrimary = state.activeKey === "primary";
     const updatedLabel = state.data.generated_utc
@@ -552,8 +566,9 @@
       });
     });
 
+    const getSortVal = (t, key) => (key === "elo_change" ? getEloChange(t) : t[key]);
     const teams = [...(bundle.teams || [])].sort((a, b) => {
-      const av = a[sortCol], bv = b[sortCol];
+      const av = getSortVal(a, sortCol), bv = getSortVal(b, sortCol);
       if (typeof av === "string") return sortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
       return sortDir === "asc" ? (av ?? -999) - (bv ?? -999) : (bv ?? -999) - (av ?? -999);
     });
@@ -577,6 +592,11 @@
 
         if (bundle.mode === "preseason") {
           const adjCls = t.roster_adj > 0.05 ? "delta-pos" : t.roster_adj < -0.05 ? "delta-neg" : "delta-flat";
+          const eloChg = getEloChange(t);
+          const eloChgCls = eloChg > 0.05 ? "delta-pos" : eloChg < -0.05 ? "delta-neg" : "delta-flat";
+          const eloChgTip = eloChg != null
+            ? `Net offseason change vs End ${bundle.season - 1}: ${fmtNum(eloChg, 1, true)} Elo pts (${fmtNum(t.end_disp, 1)} → ${fmtNum(t.ovr_disp, 1)}; includes reversion + Roster Adj ${fmtNum(t.roster_adj, 1, true)})`
+            : "";
           const retPct = Math.max(0, Math.min(100, (t.continuity_pct ?? 0) * 100));
           const rawRetTxt = t.raw_continuity_pct != null ? fmtPct(t.raw_continuity_pct, 0) : fmtPct(t.continuity_pct, 0);
           const revTxt =
@@ -604,6 +624,7 @@
               <td class="heat-cell col-group-start" style="${scaleHeat(t.off_disp, minSplit, maxSplit, "blue-soft")}">${fmtNum(t.off_disp, 1)}</td>
               <td class="heat-cell" style="${scaleHeat(t.def_disp, minSplit, maxSplit, "blue-soft")}">${fmtNum(t.def_disp, 1)}</td>
               <td class="heat-cell heat-cell--hero col-group-start" style="${scaleHeat(t.ovr_disp, minOvr, maxOvr, "yellow")}">${fmtNum(t.ovr_disp, 1)}</td>
+              <td class="mono ${eloChgCls}" title="${esc(eloChgTip)}">${fmtNum(eloChg, 1, true)}</td>
             </tr>`;
         }
 
@@ -823,7 +844,8 @@
             <span class="tt-k">Defensive</span><span class="tt-v">${fmtNum(t.def_disp, 1)}</span>
             ${
               bundle.mode === "preseason"
-                ? `<span class="tt-k">Talent Cont.</span><span class="tt-v">${fmtPct(t.continuity_pct, 0)}${t.raw_continuity_pct != null ? ` (raw ${fmtPct(t.raw_continuity_pct, 0)})` : ""}</span>
+                ? `<span class="tt-k">vs End ${bundle.season - 1}</span><span class="tt-v">${fmtNum(getEloChange(t), 1, true)}</span>
+                   <span class="tt-k">Talent Cont.</span><span class="tt-v">${fmtPct(t.continuity_pct, 0)}${t.raw_continuity_pct != null ? ` (raw ${fmtPct(t.raw_continuity_pct, 0)})` : ""}</span>
                    <span class="tt-k">Roster Adj</span><span class="tt-v">${fmtNum(t.roster_adj, 1, true)}</span>`
                 : `<span class="tt-k">Exp. Points</span><span class="tt-v">${fmtNum(t.points, 1)}</span>
                    <span class="tt-k">Title Odds</span><span class="tt-v">${fmtPct(t.champion, 1)}</span>`
@@ -1157,8 +1179,10 @@
 
     document.getElementById("drawer-logo").src = club.logo;
     document.getElementById("drawer-club-name").textContent = club.team;
+    const eloChg = bundle.mode === "preseason" ? getEloChange(club) : null;
+    const chgNote = eloChg != null ? ` (${fmtNum(eloChg, 1, true)} vs ${bundle.season - 1})` : "";
     document.getElementById("drawer-club-sub").textContent =
-      `#${club.rank} Projected · Overall ${fmtNum(club.ovr_disp, 1)} (Off ${fmtNum(club.off_disp, 1)} / Def ${fmtNum(club.def_disp, 1)})`;
+      `#${club.rank} Projected · Overall ${fmtNum(club.ovr_disp, 1)}${chgNote} · Off ${fmtNum(club.off_disp, 1)} / Def ${fmtNum(club.def_disp, 1)}`;
 
     renderDrawerBody(bundle, club);
 
