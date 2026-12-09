@@ -769,8 +769,8 @@ def _extract_players_from_clause(
             add_hit(rec["asa_name"], pos_hint)
 
     # 2) Match position-prefixed names (handles non-ASA players like "goalkeeper Kaylie Collins",
-    #    "forward Emma Gaines-Ramos", "Defenders Mallie McKenzie and Isabella Obaze")
-    name_tok = r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’.\-]+"
+    #    "forward Emma Gaines-Ramos", "DiDi Haračić", "Defenders Mallie McKenzie and Isabella Obaze")
+    name_tok = r"[A-Z\u00C0-\u024F][^\W\d_]*(?:['’.\-][^\W\d_]+)*"
     particle = r"(?:da|de|del|di|do|dos|la|le|van|von)"
     full_name_pat = rf"({name_tok}(?:\s+{particle})?\s+{name_tok}(?:\s+{name_tok})?)"
     pos_alt = "|".join(sorted(POS_WORDS.keys(), key=len, reverse=True))
@@ -893,18 +893,12 @@ def parse_eos_roster_article(
                 canon = canonical_name(raw_name)
                 asa_hit = asa_lkp.get(norm_key(canon))
                 pname = asa_hit["asa_name"] if asa_hit else canon
-                pos = (asa_hit.get("asa_pos") if asa_hit else None) or grp_pos
 
+                # Note: (SEI) on EOS roster lists usually indicates 2026 end-of-season status,
+                # not necessarily missing all of 2027 — flag for review rather than auto-removing.
                 tag_blob = " ".join(tags)
                 if "sei" in tags or "season-ending injury" in tag_blob:
-                    emit({
-                        "action": "UPSERT",
-                        "player_name": pname,
-                        "move_type": "SEI_OUT",
-                        "from_team": club,
-                        "position": pos,
-                        "notes": f"{date_tag} | {title}: listed as SEI ({club} official)",
-                    })
+                    review_notes.append(f"{pname} (2026 SEI)")
                 elif "ml" in tags or "maternity" in tag_blob:
                     review_notes.append(f"{pname} (ML)")
             continue
@@ -922,7 +916,11 @@ def parse_eos_roster_article(
                 "not yet exercised", "did not exercise", "not exercising",
                 "not returning", "will not return", "declined",
             ))
-            if is_extension and not has_neg_option:
+            has_negotiation = any(neg in cl_low for neg in (
+                "negotiations", "in discussions", "in talks", "working to",
+                "hoping to", "looking to", "remains a free agent", "remain active",
+            ))
+            if is_extension and not has_neg_option and not has_negotiation:
                 for hit in _extract_players_from_clause(cl, club, asa_lkp, asa_names):
                     emit({
                         "action": "REMOVE_DEPARTURE",
@@ -932,8 +930,8 @@ def parse_eos_roster_article(
                     })
                 continue
 
-            # 2) Prose Season-Ending Injury list mention
-            if any(k in cl_low for k in ("season-ending injury", "sei list")) and not any(
+            # 2) Prose 2027 Season-Ending Injury list mention ("remains on the season-ending injury list")
+            if any(k in cl_low for k in ("remains on the season-ending injury", "remaining on the season-ending injury", "remains on the sei list")) and not any(
                 k in cl_low for k in ("return from", "returning from", "removed from")
             ):
                 for hit in _extract_players_from_clause(cl, club, asa_lkp, asa_names):
@@ -943,7 +941,7 @@ def parse_eos_roster_article(
                         "move_type": "SEI_OUT",
                         "from_team": club,
                         "position": hit["position"],
-                        "notes": f"{date_tag} | {title}: season-ending injury list ({club} official)",
+                        "notes": f"{date_tag} | {title}: remains on SEI list ({club} official)",
                     })
                 continue
 
@@ -1008,12 +1006,27 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
             continue
 
         raw_articles = extract_articles_from_source(kind, body, since_date, base_url=url)
-        move_articles = [a for a in raw_articles if is_move_headline(a["title"])]
+        move_articles = [a for a in raw_articles if is_move_headline(a["title"])][:15]
+        # Process oldest -> newest (feeds/news pages list newest-first) so newer re-signings override older EOS lists
+        move_articles = sorted(
+            enumerate(move_articles),
+            key=lambda pair: (pair[1].get("date_str") or "", -pair[0]),
+        )
+        move_articles = [a for _, a in move_articles]
 
-        club_parsed = 0
+        club_moves = []
         club_unparsed = []
 
-        for art in move_articles[:15]:
+        def record_club_move(m: dict):
+            if m.get("action") == "REMOVE_DEPARTURE":
+                pk = norm_key(m.get("player_name", ""))
+                club_moves[:] = [
+                    prev for prev in club_moves
+                    if not (prev.get("move_type") == "DEPARTURE" and norm_key(prev.get("player_name", "")) == pk)
+                ]
+            club_moves.append(m)
+
+        for art in move_articles:
             title = art["title"]
             d_str = art["date_str"]
             article_url = art.get("url") or ""
@@ -1036,8 +1049,8 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
 
                 if article_html:
                     eos_moves, eos_notes = parse_eos_roster_article(club, title, date_tag, article_html, asa_lkp, asa_names)
-                    moves.extend(eos_moves)
-                    club_parsed += len(eos_moves)
+                    for m in eos_moves:
+                        record_club_move(m)
                     if eos_notes:
                         club_unparsed.append(f"[{date_tag}] {title} (notes: {', '.join(eos_notes)})")
                     elif not eos_moves:
@@ -1062,18 +1075,17 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                 # Case A: Re-signing / extension / option exercised with SAME club
                 if any(k in tl for k in ("extend", "extension", "new contract", "re-sign", "exercises option", "exercises mutual option", "exercises club option")):
                     if asa_team == club or not other_clubs:
-                        moves.append({
+                        record_club_move({
                             "action": "REMOVE_DEPARTURE",
                             "player_name": pname,
                             "from_team": club,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
-                        club_parsed += 1
                         continue
 
                 # Case B: Retirement
                 if "retir" in tl:
-                    moves.append({
+                    record_club_move({
                         "action": "UPSERT",
                         "player_name": pname,
                         "move_type": "DEPARTURE",
@@ -1081,7 +1093,6 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                         "position": asa_pos,
                         "notes": f"{date_tag} | {title} ({club} official)",
                     })
-                    club_parsed += 1
                     continue
 
                 # Case C: Outgoing transfer / trade / mutual termination
@@ -1089,7 +1100,7 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                     is_outgoing = any(k in tl for k in ("mutually", "part ways", "termination", "departs")) or bool(re.search(r"\b(?:transfers|trades)\b.+\bto\b", tl))
                     if is_outgoing:
                         if other_clubs:
-                            moves.append({
+                            record_club_move({
                                 "action": "UPSERT",
                                 "player_name": pname,
                                 "move_type": "NWSL_TRANSFER",
@@ -1099,7 +1110,7 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                                 "notes": f"{date_tag} | {title} ({club} official)",
                             })
                         else:
-                            moves.append({
+                            record_club_move({
                                 "action": "UPSERT",
                                 "player_name": pname,
                                 "move_type": "DEPARTURE",
@@ -1107,13 +1118,12 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                                 "position": asa_pos,
                                 "notes": f"{date_tag} | {title} ({club} official)",
                             })
-                        club_parsed += 1
                         continue
 
                 # Case D: Incoming signing / acquisition from another NWSL club
                 if any(k in tl for k in ("sign", "acquir", "returns to", "adds ")):
                     if asa_team and asa_team != club and str(rec.get("last_season")) == "2026":
-                        moves.append({
+                        record_club_move({
                             "action": "UPSERT",
                             "player_name": pname,
                             "move_type": "NWSL_TRANSFER",
@@ -1122,22 +1132,22 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                             "position": asa_pos,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
-                        club_parsed += 1
                         continue
                     elif asa_team == club:
                         # Re-signed with same club (e.g. "Orlando Pride signs goalkeeper McKinley Crone to a new contract")
-                        moves.append({
+                        record_club_move({
                             "action": "REMOVE_DEPARTURE",
                             "player_name": pname,
                             "from_team": club,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
-                        club_parsed += 1
                         continue
 
             # Unparsed move headline -> log for visibility in Actions summary
             club_unparsed.append(f"[{date_tag}] {title}")
 
+        moves.extend(club_moves)
+        club_parsed = len(club_moves)
         if club_parsed > 0 or club_unparsed:
             detail = f"parsed={club_parsed}"
             if club_unparsed:
