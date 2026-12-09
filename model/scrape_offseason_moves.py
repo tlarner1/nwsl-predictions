@@ -32,6 +32,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -123,6 +124,7 @@ NAME_ALIASES = {
     "didi haracic": "Dijana Haracic",
     "alex loera": "Alexis Loera",
     "mal swanson": "Mallory Swanson",
+    "maddie dahlien": "Madeline Dahlien",
 }
 
 STAFF_EXCLUSIONS = (
@@ -134,21 +136,66 @@ STAFF_EXCLUSIONS = (
     "sign up", "newsletter", "podcast", "community", "award", "all-star",
 )
 
+EOS_HEADLINE_KW = (
+    "end-of-season", "end of season", "end-of-year", "end of year",
+    "roster update", "roster decision", "initial offseason",
+    "offseason roster", "roster moves", "roster status", "contract update",
+)
+
 MOVE_HEADLINE_KW = (
     "sign", "acquir", "trade", "transfer", "retir", "extend", "extension",
     "new contract", "re-sign", "mutually", "part ways", "loan", "roster update",
     "roster decision", "returns to", "departs", "free agent", "contract option",
+    "end-of-season", "end of season", "end-of-year", "end of year",
+    "offseason roster", "roster moves", "roster status", "contract update",
 )
 
 POS_WORDS = {
-    "goalkeeper": "GK", "keeper": "GK",
-    "center back": "CB", "centre back": "CB", "center-back": "CB", "defender": "CB",
-    "fullback": "FB", "outside back": "FB", "wingback": "FB",
-    "defensive midfielder": "DM",
-    "attacking midfielder": "AM",
-    "midfielder": "CM",
-    "winger": "W",
-    "forward": "ST", "striker": "ST",
+    "goalkeepers": "GK", "goalkeeper": "GK", "keepers": "GK", "keeper": "GK",
+    "center backs": "CB", "center back": "CB", "centre back": "CB", "center-back": "CB",
+    "defenders": "CB", "defender": "CB",
+    "fullbacks": "FB", "fullback": "FB", "outside backs": "FB", "outside back": "FB", "wingback": "FB",
+    "defensive midfielders": "DM", "defensive midfielder": "DM",
+    "attacking midfielders": "AM", "attacking midfielder": "AM",
+    "midfielders": "CM", "midfielder": "CM",
+    "wingers": "W", "winger": "W",
+    "forwards": "ST", "forward": "ST", "strikers": "ST", "striker": "ST",
+}
+
+EOS_BOILERPLATE_STOP = (
+    "about the ", "about washington spirit", "about portland thorns",
+    "about seattle reign", "about racing louisville", "about san diego wave",
+    "about angel city", "about bay fc", "about chicago stars",
+    "about denver summit", "about houston dash", "about kansas city current",
+    "about gotham", "about north carolina courage", "about orlando pride",
+    "about utah royals", "about boston legacy",
+    "related posts", "never miss a post", "more news",
+    "offseason and 2027 notable dates", "notable dates", "key dates",
+    "season ticket", "season membership",
+)
+
+NON_PLAYER_NAME_WORDS = {
+    "fc", "sc", "nwsl", "nwslpa", "usl", "wsl", "fifa", "concacaf", "uswnt",
+    "club", "united", "city", "league", "super", "cup", "season", "offseason",
+    "free", "agency", "agent", "agents", "contract", "contracts", "option",
+    "options", "year", "years", "calendar", "january", "february", "march",
+    "april", "may", "june", "july", "august", "september", "october",
+    "november", "december", "monday", "tuesday", "wednesday", "thursday",
+    "friday", "saturday", "sunday", "district", "rose", "audi", "field",
+    "lumen", "providence", "park", "stadium", "trinity", "dallas", "sporting",
+    "jacksonville", "tampa", "bay", "gainbridge", "parent", "roster", "update",
+    "updates", "decision", "decisions", "spirit", "thorns", "courage", "pride",
+    "wave", "reign", "royals", "current", "dash", "stars", "legacy", "summit",
+    "gotham", "angel", "racing", "louisville", "portland", "seattle",
+    "washington", "chicago", "orlando", "houston", "denver", "boston", "utah",
+    "kansas", "san", "diego", "north", "carolina", "new", "end", "the", "in",
+    "on", "at", "for", "with", "from", "of", "to", "and", "or", "as", "by",
+    "who", "will", "are", "is", "was", "were", "have", "has", "had", "not",
+    "all", "both", "more", "some", "these", "those", "their", "her", "his",
+    "its", "our", "club's", "team", "players", "player", "goalkeeper",
+    "goalkeepers", "defender", "defenders", "midfielder", "midfielders",
+    "forward", "forwards", "captain", "original", "international", "intl",
+    "sei", "ml", "loan", "maternity", "leave", "injury", "list",
 }
 
 
@@ -456,8 +503,26 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
 # SOURCE 3: All 16 Official NWSL Club News Pages / RSS Feeds
 # ==============================================================================
 
-def extract_headlines_from_source(kind: str, body: str, since_date: dt.date) -> list[tuple[str, str]]:
-    """Return list of (headline, date_str) from an RSS feed or HTML news page."""
+def _extract_tag_href(tag, base_url: str) -> str:
+    href = ""
+    if tag.name == "a":
+        href = tag.get("href") or ""
+    else:
+        a = tag.find("a", href=True)
+        if a:
+            href = a.get("href") or ""
+        else:
+            parent_a = tag.find_parent("a", href=True)
+            if parent_a:
+                href = parent_a.get("href") or ""
+    href = href.strip()
+    if not href or href.startswith("#") or href.lower().startswith("javascript:"):
+        return ""
+    return urllib.parse.urljoin(base_url, href) if base_url else href
+
+
+def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base_url: str = "") -> list[dict]:
+    """Return list of {title, date_str, url, inline_html} from an RSS feed or HTML news page."""
     items = []
     seen = set()
 
@@ -471,13 +536,19 @@ def extract_headlines_from_source(kind: str, body: str, since_date: dt.date) -> 
             tag_local = item.tag.split("}")[-1].lower()
             if tag_local not in ("item", "entry"):
                 continue
-            title_txt, pub_txt = "", ""
+            title_txt, pub_txt, link_txt, encoded_txt, desc_txt = "", "", "", "", ""
             for child in item:
                 ctag = child.tag.split("}")[-1].lower()
                 if ctag == "title" and not title_txt:
                     title_txt = child.text or ""
                 elif ctag in ("pubdate", "published", "updated") and not pub_txt:
                     pub_txt = child.text or ""
+                elif ctag == "link" and not link_txt:
+                    link_txt = (child.text or "").strip() or (child.attrib.get("href") or "").strip()
+                elif ctag == "encoded" and not encoded_txt:
+                    encoded_txt = child.text or ""
+                elif ctag in ("content", "description", "summary") and not desc_txt:
+                    desc_txt = child.text or ""
             title = html_lib.unescape(re.sub(r"\s+", " ", title_txt)).strip()
             title = re.sub(r"\s+-\s+[^-]+$", "", title).strip()
             d_str = ""
@@ -498,7 +569,12 @@ def extract_headlines_from_source(kind: str, body: str, since_date: dt.date) -> 
             key = title.lower()
             if title and key not in seen:
                 seen.add(key)
-                items.append((title, d_str))
+                items.append({
+                    "title": title,
+                    "date_str": d_str,
+                    "url": link_txt,
+                    "inline_html": encoded_txt or desc_txt,
+                })
             if len(items) >= 25:
                 break
         return items
@@ -533,11 +609,30 @@ def extract_headlines_from_source(kind: str, body: str, since_date: dt.date) -> 
         key = txt.lower()
         if key not in seen:
             seen.add(key)
-            items.append((txt, d_str))
+            items.append({
+                "title": txt,
+                "date_str": d_str,
+                "url": _extract_tag_href(tag, base_url),
+                "inline_html": "",
+            })
     return items
 
 
+def extract_headlines_from_source(kind: str, body: str, since_date: dt.date) -> list[tuple[str, str]]:
+    """Return list of (headline, date_str) from an RSS feed or HTML news page."""
+    return [(a["title"], a["date_str"]) for a in extract_articles_from_source(kind, body, since_date)]
+
+
+def is_eos_headline(title: str) -> bool:
+    tl = title.lower()
+    if any(ex in tl for ex in ("head coach", "assistant coach", "goalkeeper coach", "sporting director", "general manager", "front office")):
+        return False
+    return any(k in tl for k in EOS_HEADLINE_KW)
+
+
 def is_move_headline(title: str) -> bool:
+    if is_eos_headline(title):
+        return True
     tl = title.lower()
     if any(ex in tl for ex in STAFF_EXCLUSIONS):
         return False
@@ -559,6 +654,333 @@ def infer_pos_from_text(title: str) -> str | None:
         if re.search(rf"\b{re.escape(word)}\b", tl):
             return code
     return None
+
+
+def _split_outside_parens(text: str) -> list[str]:
+    parts, buf, depth = [], [], 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            part = "".join(buf).strip()
+            if part:
+                parts.append(part)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _split_sentences(text: str) -> list[str]:
+    # Protect common abbreviations (D.C., U.S., M.A., months, St.) from sentence splitting
+    protected = re.sub(r"\b(D\.C|U\.S|M\.A|W\.F\.C|St|Dr|Jr|Sr|Jan|Feb|Mar|Apr|Aug|Sep|Sept|Oct|Nov|Dec)\.", r"\1<DOT>", text)
+    raw_sents = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ\"“])", protected)
+    out = []
+    for s in raw_sents:
+        s = s.replace("<DOT>", ".").strip()
+        if not s:
+            continue
+        # Split contrast clauses ("..., while ...", "...; ...") so ML and SEI in one sentence stay separate
+        for sub in re.split(r";\s+|,\s+(?:while|whereas)\s+", s):
+            sub = sub.strip()
+            if sub:
+                out.append(sub)
+    return out
+
+
+def _is_plausible_player_name(candidate: str) -> bool:
+    c = re.sub(r"\s+", " ", candidate).strip(" ,.;:*")
+    words = c.split()
+    if not (2 <= len(words) <= 3):
+        return False
+    low_words = [w.lower().strip(".,'") for w in words]
+    if any(lw in NON_PLAYER_NAME_WORDS for lw in low_words):
+        return False
+    if " ".join(low_words) in SOCCERDONNA_CLUB_MAP:
+        return False
+    # First and last tokens must start uppercase
+    if not (words[0][0].isupper() and words[-1][0].isupper()):
+        return False
+    return True
+
+
+def _extract_players_from_clause(
+    clause: str,
+    club: str,
+    asa_lkp: dict[str, dict],
+    asa_names: list[tuple[str, dict]],
+    default_pos: str = "CM",
+) -> list[dict]:
+    """
+    Extract (player_name, pos) hits from a single EOS prose clause.
+    Combines ASA lookup matching with position-prefixed & list-based capitalized name extraction.
+    """
+    # Strip parenthetical tags and relative ", who ..." clauses (which often name other clubs/leagues)
+    cleaned = re.sub(r"\([^)]*\)", "", clause)
+    cleaned = re.sub(r",\s+who\b[^.;]*", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"^(?:In addition to|Along with|Following)\s+[^,]+,\s*", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    # Truncate before destination/parent-club phrases so opponent/parent club names aren't parsed
+    head_part = re.split(r"\b(?:to parent club|to join|with parent club|away on loan with)\b", cleaned, maxsplit=1, flags=re.I)[0]
+
+    results = []
+    seen_keys = set()
+
+    def add_hit(raw_name: str, inferred_pos: str | None = None):
+        canon = canonical_name(raw_name.strip(" ,.;:*\"'"))
+        pkey = norm_key(canon)
+        if not pkey or pkey in seen_keys:
+            return
+        asa_hit = asa_lkp.get(pkey)
+        if asa_hit:
+            seen_keys.add(pkey)
+            results.append({
+                "player_name": asa_hit["asa_name"],
+                "position": asa_hit.get("asa_pos") or inferred_pos or default_pos,
+            })
+        elif _is_plausible_player_name(canon):
+            seen_keys.add(pkey)
+            results.append({
+                "player_name": canon,
+                "position": inferred_pos or default_pos,
+            })
+
+    # 1) Match known ASA players in head_part
+    norm_head = norm_key(head_part)
+    for pkey, rec in asa_names:
+        if re.search(rf"\b{re.escape(pkey)}\b", norm_head):
+            # Find nearest preceding position word if any
+            pos_hint = None
+            m_pos = re.search(
+                rf"\b({'|'.join(sorted(POS_WORDS, key=len, reverse=True))})\b(?:\s+and\s+captain)?\s+[^,.;]*\b{re.escape(rec['asa_name'].split()[0])}\b",
+                head_part,
+                re.I,
+            )
+            if m_pos:
+                pos_hint = POS_WORDS.get(m_pos.group(1).lower())
+            add_hit(rec["asa_name"], pos_hint)
+
+    # 2) Match position-prefixed names (handles non-ASA players like "goalkeeper Kaylie Collins",
+    #    "forward Emma Gaines-Ramos", "Defenders Mallie McKenzie and Isabella Obaze")
+    name_tok = r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’.\-]+"
+    particle = r"(?:da|de|del|di|do|dos|la|le|van|von)"
+    full_name_pat = rf"({name_tok}(?:\s+{particle})?\s+{name_tok}(?:\s+{name_tok})?)"
+    pos_alt = "|".join(sorted(POS_WORDS.keys(), key=len, reverse=True))
+
+    pos_pat = re.compile(
+        rf"\b({pos_alt})\b(?:\s+and\s+captain|\s+captain)?\s+{full_name_pat}(?:\s+and\s+{full_name_pat})?",
+        re.UNICODE,
+    )
+    for m in pos_pat.finditer(head_part):
+        pos_code = POS_WORDS.get(m.group(1).lower(), default_pos)
+        add_hit(m.group(2), pos_code)
+        if m.group(3):
+            add_hit(m.group(3), pos_code)
+
+    # 3) Match comma/and-separated player lists after ":", "include", or "are"
+    list_m = re.search(r"(?::|\binclude\b|\bare\b)\s+(.+)$", head_part)
+    if list_m:
+        tail = re.split(r"\b(?:will|are|were|have|who|as\s+they|whose|after|following)\b", list_m.group(1), maxsplit=1)[0]
+        chunks = re.split(r"\s*,\s*|\s+and\s+", tail)
+        for chunk in chunks:
+            chunk = chunk.strip(" ,.;:*")
+            if not chunk:
+                continue
+            # Strip optional leading position word in the list chunk
+            cm = re.match(rf"^(?:{pos_alt})\s+(.+)$", chunk, re.I)
+            pos_code = None
+            if cm:
+                pos_word_m = re.match(rf"^({pos_alt})\b", chunk, re.I)
+                pos_code = POS_WORDS.get(pos_word_m.group(1).lower()) if pos_word_m else None
+                chunk = cm.group(1).strip()
+            add_hit(chunk, pos_code)
+
+    return results
+
+
+def _extract_eos_blocks(article_html: str) -> list[str]:
+    soup = BeautifulSoup(article_html, "html.parser")
+    for tag in soup.find_all(["nav", "header", "footer", "aside", "script", "style", "form", "noscript", "svg"]):
+        tag.decompose()
+
+    container = None
+    for sel in ("article", "main"):
+        cand = soup.find(sel)
+        if cand and len(cand.get_text(" ", strip=True)) >= 200:
+            container = cand
+            break
+    if container is None:
+        container = soup.body or soup
+
+    blocks = []
+    seen_txt = set()
+    for el in container.find_all(["h1", "h2", "h3", "h4", "p", "li", "div"]):
+        if el.name == "div" and el.find(["p", "li", "h1", "h2", "h3", "h4", "div"]):
+            continue
+        txt = html_lib.unescape(re.sub(r"\s+", " ", el.get_text(" ", strip=True))).strip()
+        if not txt or len(txt) < 12:
+            continue
+        tl = txt.lower()
+        if any(tl.startswith(stop) for stop in EOS_BOILERPLATE_STOP):
+            break
+        if txt not in seen_txt:
+            seen_txt.add(txt)
+            blocks.append(txt)
+    return blocks
+
+
+def parse_eos_roster_article(
+    club: str,
+    title: str,
+    date_tag: str,
+    article_html: str,
+    asa_lkp: dict[str, dict],
+    asa_names: list[tuple[str, dict]],
+) -> tuple[list[dict], list[str]]:
+    """
+    Parse an End-of-Season Roster Update / Roster Decisions article body.
+    Returns (candidate_moves, review_notes).
+    """
+    moves = []
+    review_notes = []
+    blocks = _extract_eos_blocks(article_html)
+    if not blocks:
+        return moves, review_notes
+
+    roster_line_re = re.compile(
+        r"^(goalkeepers?|defenders?|midfielders?|forwards?)\s*(?:\(\d+\))?\s*[:\-–]\s*(.+)$",
+        re.I,
+    )
+    pos_hdr_map = {
+        "goalkeeper": "GK", "goalkeepers": "GK",
+        "defender": "CB", "defenders": "CB",
+        "midfielder": "CM", "midfielders": "CM",
+        "forward": "ST", "forwards": "ST",
+    }
+
+    seen_emitted = set()
+
+    def emit(move: dict):
+        key = (
+            move.get("action"),
+            move.get("move_type"),
+            norm_key(move.get("player_name", "")),
+            move.get("from_team"),
+            move.get("to_team"),
+        )
+        if key not in seen_emitted:
+            seen_emitted.add(key)
+            moves.append(move)
+
+    for blk in blocks:
+        m_roster = roster_line_re.match(blk)
+        if m_roster:
+            grp_pos = pos_hdr_map.get(m_roster.group(1).lower(), "CM")
+            entries = _split_outside_parens(m_roster.group(2))
+            for entry in entries:
+                tags = [t.strip().lower() for t in re.findall(r"\(([^)]+)\)", entry)]
+                raw_name = re.sub(r"\([^)]*\)", "", entry).strip(" ,.;:*")
+                if not raw_name:
+                    continue
+                canon = canonical_name(raw_name)
+                asa_hit = asa_lkp.get(norm_key(canon))
+                pname = asa_hit["asa_name"] if asa_hit else canon
+                pos = (asa_hit.get("asa_pos") if asa_hit else None) or grp_pos
+
+                tag_blob = " ".join(tags)
+                if "sei" in tags or "season-ending injury" in tag_blob:
+                    emit({
+                        "action": "UPSERT",
+                        "player_name": pname,
+                        "move_type": "SEI_OUT",
+                        "from_team": club,
+                        "position": pos,
+                        "notes": f"{date_tag} | {title}: listed as SEI ({club} official)",
+                    })
+                elif "ml" in tags or "maternity" in tag_blob:
+                    review_notes.append(f"{pname} (ML)")
+            continue
+
+        # Prose paragraphs
+        for cl in _split_sentences(blk):
+            cl_low = cl.lower()
+
+            # 1) Extensions / re-signings / exercised options (check FIRST so "...whose contracts were set to expire" doesn't fire as DEPARTURE)
+            is_extension = any(k in cl_low for k in (
+                "extension", "extensions", "re-sign", "new contract",
+                "agreed to a new", "exercised", "exercises option", "exercises club option",
+            ))
+            has_neg_option = any(neg in cl_low for neg in (
+                "not yet exercised", "did not exercise", "not exercising",
+                "not returning", "will not return", "declined",
+            ))
+            if is_extension and not has_neg_option:
+                for hit in _extract_players_from_clause(cl, club, asa_lkp, asa_names):
+                    emit({
+                        "action": "REMOVE_DEPARTURE",
+                        "player_name": hit["player_name"],
+                        "from_team": club,
+                        "notes": f"{date_tag} | {title}: extension/re-signing ({club} official)",
+                    })
+                continue
+
+            # 2) Prose Season-Ending Injury list mention
+            if any(k in cl_low for k in ("season-ending injury", "sei list")) and not any(
+                k in cl_low for k in ("return from", "returning from", "removed from")
+            ):
+                for hit in _extract_players_from_clause(cl, club, asa_lkp, asa_names):
+                    emit({
+                        "action": "UPSERT",
+                        "player_name": hit["player_name"],
+                        "move_type": "SEI_OUT",
+                        "from_team": club,
+                        "position": hit["position"],
+                        "notes": f"{date_tag} | {title}: season-ending injury list ({club} official)",
+                    })
+                continue
+
+            # 3) Prose Maternity Leave mention (flag for review unless also departing/out of contract)
+            is_departure = any(k in cl_low for k in (
+                "departing", "will depart", "departs", "not returning",
+                "will not be returning", "will not return", "out of contract",
+                "contracts expiring", "contract expiring", "contracts expire",
+                "contract expires", "enter free agency", "entering free agency",
+                "in free agency", "become free agents", "entered free agency",
+                "not exercising", "not yet exercised", "option declined",
+                "retired", "retires", "retiring", "retirement",
+                "return to parent club", "return to her parent club",
+                "returning to parent club", "loan concluded", "loan ended", "loan expires",
+            ))
+            if "maternity leave" in cl_low and not is_departure:
+                for hit in _extract_players_from_clause(cl, club, asa_lkp, asa_names):
+                    review_notes.append(f"{hit['player_name']} (ML)")
+                continue
+
+            if not is_departure:
+                continue
+
+            reason = "retired" if "retir" in cl_low else (
+                "loan ended" if ("parent club" in cl_low or "loan " in cl_low) else "free agent / out of contract"
+            )
+            for hit in _extract_players_from_clause(cl, club, asa_lkp, asa_names):
+                emit({
+                    "action": "UPSERT",
+                    "player_name": hit["player_name"],
+                    "move_type": "DEPARTURE",
+                    "from_team": club,
+                    "position": hit["position"],
+                    "notes": f"{date_tag} | {title}: {reason} ({club} official)",
+                })
+
+    return moves, review_notes
 
 
 def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tuple[list[dict], list[str]]:
@@ -585,20 +1007,43 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
             report_lines.append(f"- **{club}**: fetch error (`{exc}`)")
             continue
 
-        raw_headlines = extract_headlines_from_source(kind, body, since_date)
-        move_headlines = [(h, d) for (h, d) in raw_headlines if is_move_headline(h)]
+        raw_articles = extract_articles_from_source(kind, body, since_date, base_url=url)
+        move_articles = [a for a in raw_articles if is_move_headline(a["title"])]
 
         club_parsed = 0
         club_unparsed = []
 
-        for title, d_str in move_headlines[:15]:
+        for art in move_articles[:15]:
+            title = art["title"]
+            d_str = art["date_str"]
+            article_url = art.get("url") or ""
+            inline_html = art.get("inline_html") or ""
             t_norm = norm_key(title)
             tl = title.lower()
             date_tag = d_str or today
 
-            # Skip generic multi-player EOS roster update roundups (log them for awareness)
-            if any(k in tl for k in ("end-of-season", "end of season", "end-of-year", "end of year", "roster update", "roster decision", "initial offseason")):
-                club_unparsed.append(f"[{date_tag}] {title}")
+            # Multi-player End-of-Season Roster Update / Roster Decisions -> fetch & parse article body
+            if is_eos_headline(title):
+                article_html = ""
+                if inline_html and len(BeautifulSoup(inline_html, "html.parser").get_text(" ", strip=True)) >= 400:
+                    article_html = inline_html
+                elif article_url and "news.google.com" not in article_url:
+                    try:
+                        article_html = fetch_url(article_url, timeout=15)
+                    except Exception as exc:
+                        club_unparsed.append(f"[{date_tag}] {title} (body fetch failed: {exc})")
+                        continue
+
+                if article_html:
+                    eos_moves, eos_notes = parse_eos_roster_article(club, title, date_tag, article_html, asa_lkp, asa_names)
+                    moves.extend(eos_moves)
+                    club_parsed += len(eos_moves)
+                    if eos_notes:
+                        club_unparsed.append(f"[{date_tag}] {title} (notes: {', '.join(eos_notes)})")
+                    elif not eos_moves:
+                        club_unparsed.append(f"[{date_tag}] {title}")
+                else:
+                    club_unparsed.append(f"[{date_tag}] {title}")
                 continue
 
             # Match known ASA NWSL player(s) mentioned in headline
