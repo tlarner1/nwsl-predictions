@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NWSL Elo Projections — 2027 Season Forecasts, Depth Charts & Match Simulator</title>
-  <meta name="description" content="Automated National Women's Soccer League (NWSL) Elo ratings, 10,000-run Monte Carlo season simulations, Dixon-Coles match probabilities, 3-year ASA g+ projected depth charts, and live offseason transaction tracking." />
-  <meta property="og:title" content="NWSL Elo Projections — 2027 Season Forecasts & Match Simulator" />
-  <meta property="og:description" content="Continuity-reverted xG Elo ratings, Dixon-Coles scoreline odds, and 3-year ASA g+ depth charts across all 16 NWSL clubs." />
+  <title>NWSL Elo Projections — 2027 Forecasts, Depth Charts &amp; Match Simulator</title>
+  <meta name="description" content="2027 NWSL power rankings, season forecasts, projected club depth charts, match odds, and offseason move tracking across all 16 clubs." />
+  <meta property="og:title" content="NWSL Elo Projections — 2027 Forecasts &amp; Match Simulator" />
+  <meta property="og:description" content="Power rankings, match odds, projected depth charts, and offseason moves across all 16 NWSL clubs." />
   <meta property="og:type" content="website" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -18,10 +18,10 @@
   <header class="site-header">
     <div class="header-inner">
       <div>
-        <div class="masthead-kicker">National Women's Soccer League · Quantitative Forecast</div>
+        <div class="masthead-kicker">National Women's Soccer League</div>
         <h1 class="masthead-title">NWSL Elo Projections</h1>
         <p class="masthead-subtitle">
-          Continuity-reverted xG Elo ratings, Dixon-Coles match probabilities, and 3-year ASA g+ depth charts across all 16 clubs.
+          Team ratings, match odds, and projected depth charts for all 16 NWSL clubs.
         </p>
       </div>
       <div class="header-controls">
@@ -29,7 +29,7 @@
           <button id="btn-season-primary" class="season-btn active" type="button">2027 Preseason</button>
           <button id="btn-season-archive" class="season-btn" type="button">2026 Replay</button>
         </div>
-        <div id="as-of-meta" class="as-of-meta">Loading model snapshot…</div>
+        <div id="as-of-meta" class="as-of-meta">Loading…</div>
       </div>
     </div>
   </header>
@@ -55,11 +55,11 @@
         <div class="panel-header">
           <div>
             <h2 id="rankings-title" class="panel-title">2027 NWSL Preseason Power Rankings</h2>
-            <p id="rankings-subtitle" class="panel-note">Click any column header to sort. Select a club to inspect its projected 2027 depth chart &amp; offseason moves.</p>
+            <p id="rankings-subtitle" class="panel-note">Click a club to view its projected depth chart and offseason moves.</p>
           </div>
           <div class="panel-header-meta">
-            <span id="rankings-updated" class="update-badge" aria-live="polite">Loading update time…</span>
-            <span id="rankings-hint" class="panel-hint">Playoff cutline shown below #8</span>
+            <span id="rankings-updated" class="update-badge" aria-live="polite">Loading…</span>
+            <span id="rankings-hint" class="panel-hint">Top 8 make playoffs</span>
           </div>
         </div>
         <div class="table-scroll">
@@ -76,9 +76,9 @@
         <div class="panel-header">
           <div>
             <h2 id="match-odds-title" class="panel-title">Upcoming Match Odds</h2>
-            <p class="panel-note">Exact Dixon-Coles 90-minute probabilities (&rho; = +0.08) with symmetric Home Field Advantage (+15 / &minus;15 Elo).</p>
+            <p class="panel-note">Projected 90-minute win, draw, and loss probabilities.</p>
           </div>
-          <span class="panel-hint">Fair no-vig American moneylines</span>
+          <span class="panel-hint">Implied odds in parentheses</span>
         </div>
         <div id="match-odds-grid" class="odds-grid"></div>
       </article>
@@ -88,9 +88,9 @@
         <div class="panel-header">
           <div>
             <h2 class="panel-title">Strength of Schedule</h2>
-            <p class="panel-note">Location-adjusted opponent Elo (+15 away, &minus;15 home; higher = tougher schedule).</p>
+            <p class="panel-note">Average opponent rating, adjusted for home and away games (higher = tougher).</p>
           </div>
-          <span class="panel-hint">Ranked hardest (#1) to easiest (#16)</span>
+          <span class="panel-hint">#1 = hardest · #16 = easiest</span>
         </div>
         <div class="table-scroll">
           <table id="sos-table" class="data-table">
@@ -117,10 +117,10 @@
       <article class="panel-card">
         <div class="panel-header">
           <div>
-            <h2 id="landscape-title" class="panel-title">Offensive vs. Defensive Elo Landscape</h2>
-            <p class="panel-note">Centered display ratings (league mean = 100.0). Hover for full club splits or click any crest to open its depth chart.</p>
+            <h2 id="landscape-title" class="panel-title">Offense vs. Defense</h2>
+            <p class="panel-note">League average is 100. Hover for details or click a crest for its depth chart.</p>
           </div>
-          <span class="panel-hint">Upper-right = Elite attack &amp; defense</span>
+          <span class="panel-hint">Top-right = best offense &amp; defense</span>
         </div>
         <div class="landscape-wrap">
           <svg id="landscape-svg" class="landscape-svg" viewBox="0 0 960 560" role="img" aria-label="NWSL Offensive vs Defensive Elo scatter plot"></svg>
@@ -128,25 +128,25 @@
       </article>
     </section>
 
-    <!-- VIEW 3: LIVE DIXON-COLES MATCHUP SIMULATOR -->
+    <!-- VIEW 3: MATCHUP SIMULATOR -->
     <section id="view-simulator" class="view-panel" aria-labelledby="sim-title">
       <article class="panel-card">
         <div class="panel-header">
           <div>
-            <h2 id="sim-title" class="panel-title">Live Matchup Simulator</h2>
-            <p class="panel-note">Exact Dixon-Coles (&rho; = +0.08) scoreline probabilities and fair moneylines powered by the live club Elo ratings.</p>
+            <h2 id="sim-title" class="panel-title">Matchup Simulator</h2>
+            <p class="panel-note">Pick two clubs to see projected goals, win odds, and likely scorelines.</p>
           </div>
-          <span class="panel-hint">Symmetric HFA: +15 Home / &minus;15 Away</span>
+          <span class="panel-hint">Home-field advantage included</span>
         </div>
 
         <div class="sim-controls">
           <div class="field-group">
-            <label class="field-label" for="sim-team-a">Club A (Home / Side A)</label>
+            <label class="field-label" for="sim-team-a">Club A</label>
             <select id="sim-team-a" class="field-select"></select>
           </div>
           <button id="sim-swap-btn" class="swap-btn" type="button" title="Swap clubs">&#8646; Swap</button>
           <div class="field-group">
-            <label class="field-label" for="sim-team-b">Club B (Away / Side B)</label>
+            <label class="field-label" for="sim-team-b">Club B</label>
             <select id="sim-team-b" class="field-select"></select>
           </div>
           <div class="field-group">
@@ -160,8 +160,8 @@
           <div class="field-group">
             <label class="field-label" for="sim-format">Match Format</label>
             <select id="sim-format" class="field-select">
-              <option value="regular">Regular Season (90m)</option>
-              <option value="knockout">Playoff Knockout (90m + ET + PK)</option>
+              <option value="regular">Regular Season (90 min)</option>
+              <option value="knockout">Playoff Knockout (ET + PKs)</option>
             </select>
           </div>
         </div>
@@ -175,8 +175,8 @@
       <article class="panel-card">
         <div class="panel-header">
           <div>
-            <h2 id="moves-title" class="panel-title">2026–27 NWSL Offseason Moves Tracker</h2>
-            <p class="panel-note">Verified official roster decisions, transfers, loans, and SEI updates feeding the 2027 depth-chart projections.</p>
+            <h2 id="moves-title" class="panel-title">2026–27 Offseason Moves</h2>
+            <p class="panel-note">Confirmed transfers, signings, departures, loans, and injury updates.</p>
           </div>
           <span id="moves-shown-count" class="panel-hint"></span>
         </div>
@@ -201,8 +201,8 @@
                 <th class="col-left">To</th>
                 <th>Pos</th>
                 <th>2026 Min</th>
-                <th>ASA g+/96</th>
-                <th class="col-left">Notes / Source</th>
+                <th title="Goals Added per 96 minutes (0.000 = league average)">g+/96</th>
+                <th class="col-left">Notes</th>
               </tr>
             </thead>
             <tbody id="moves-tbody"></tbody>
@@ -336,11 +336,11 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <div>Data sources: American Soccer Analysis (ASA) public API, ESPN NWSL API, &amp; Soccerdonna.</div>
+      <div>Data: American Soccer Analysis, ESPN, &amp; Soccerdonna.</div>
       <div id="footer-updated" class="mono"></div>
     </div>
   </footer>
 
-  <script src="app.js?v=20261209a"></script>
+  <script src="app.js?v=20261212a"></script>
 </body>
 </html>

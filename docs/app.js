@@ -312,10 +312,10 @@
     const b = currentBundle();
     const asOfEl = document.getElementById("as-of-meta");
     if (state.activeKey === "primary" && state.data.generated_utc) {
-      asOfEl.textContent = `Updated ${fmtUpdateTimestamp(state.data.generated_utc)} · ${b.mode.replace("_", " ").toUpperCase()}`;
+      asOfEl.textContent = `Updated ${fmtUpdateTimestamp(state.data.generated_utc)}`;
       asOfEl.title = `Model build: ${fmtUtcRaw(state.data.generated_utc)}`;
     } else {
-      asOfEl.textContent = `Archive: ${fmtHumanDate(b.as_of_date)} · ${b.mode.replace("_", " ").toUpperCase()}`;
+      asOfEl.textContent = `Snapshot: ${fmtHumanDate(b.as_of_date)}`;
       asOfEl.title = `Archived season snapshot (${b.as_of_date})`;
     }
   }
@@ -348,25 +348,25 @@
 
       tiles = [
         {
-          label: `#1 Projected (${bundle.season})`,
+          label: `#1 Projected`,
           value: `<img src="${esc(top.logo)}" alt="" /><span>${esc(top.team)}</span>`,
           sub: `<span class="mono">${fmtNum(top.ovr_disp, 1)}</span> overall · Off ${fmtNum(top.off_disp, 1)} / Def ${fmtNum(top.def_disp, 1)}`,
           highlight: true,
         },
         {
-          label: "Largest Roster Boost",
+          label: "Biggest Offseason Boost",
           value: `<img src="${esc(biggestGain.logo)}" alt="" /><span>${esc(biggestGain.team)}</span>`,
-          sub: `<span class="mono delta-pos">${fmtNum(biggestGain.roster_adj, 1, true)}</span> Elo pts (Talent-Anchor + IncCF)`,
+          sub: `<span class="mono delta-pos">${fmtNum(biggestGain.roster_adj, 1, true)}</span> rating pts from roster moves`,
         },
         {
-          label: "League Talent Continuity",
+          label: "Returning Talent",
           value: `<span class="mono">${fmtPct(avgAligned, 1)}</span>`,
-          sub: `Elo-aligned avg · <span class="mono">${fmtPct(avgRaw, 1)}</span> raw returning min`,
+          sub: `League avg · <span class="mono">${fmtPct(avgRaw, 1)}</span> of ${bundle.season - 1} minutes back`,
         },
         {
-          label: "Verified Offseason Moves",
+          label: "Offseason Moves",
           value: `<span class="mono">${moveCount}</span>`,
-          sub: "Transfers, free agents, loans & SEI updates tracked",
+          sub: "Transfers, signings, departures &amp; injuries",
         },
       ];
     } else if (bundle.mode === "regular_season") {
@@ -377,23 +377,23 @@
         {
           label: "NWSL Shield Favorite",
           value: `<img src="${esc(shieldFav.logo)}" alt="" /><span>${esc(shieldFav.team)}</span>`,
-          sub: `<span class="mono">${fmtPct(shieldFav.shield, 1)}</span> Shield · <span class="mono">${fmtNum(shieldFav.points, 1)}</span> exp. pts`,
+          sub: `<span class="mono">${fmtPct(shieldFav.shield, 1)}</span> chance · <span class="mono">${fmtNum(shieldFav.points, 1)}</span> proj. pts`,
           highlight: true,
         },
         {
           label: "Championship Favorite",
           value: `<img src="${esc(titleFav.logo)}" alt="" /><span>${esc(titleFav.team)}</span>`,
-          sub: `<span class="mono">${fmtPct(titleFav.champion, 1)}</span> to win NWSL Championship`,
+          sub: `<span class="mono">${fmtPct(titleFav.champion, 1)}</span> to win the title`,
         },
         {
-          label: "Upcoming Fixtures Priced",
+          label: "Upcoming Matches",
           value: `<span class="mono">${nOdds}</span>`,
-          sub: "Dixon-Coles 3-way odds & fair American moneylines",
+          sub: "Win, draw &amp; loss odds below",
         },
         {
-          label: "Monte Carlo Engine",
+          label: "Season Simulations",
           value: `<span class="mono">${fmtInt(state.data.model_params.n_sims)}</span>`,
-          sub: "Simulated full seasons + 8-team fixed playoff bracket",
+          sub: "Full-season &amp; 8-team playoff sims",
         },
       ];
     } else {
@@ -403,18 +403,18 @@
         {
           label: "Title Favorite",
           value: `<img src="${esc(fav.logo)}" alt="" /><span>${esc(fav.team)}</span>`,
-          sub: `<span class="mono">${fmtPct(fav.champ_prob, 1)}</span> Championship probability`,
+          sub: `<span class="mono">${fmtPct(fav.champ_prob, 1)}</span> to win the title`,
           highlight: true,
         },
         {
           label: "Clubs Remaining",
           value: `<span class="mono">${alive} of ${teams.length}</span>`,
-          sub: "Single-elimination 90m + 30m ET + PK bracket",
+          sub: "Single-elimination knockout bracket",
         },
         {
-          label: "Upcoming Playoff Ties",
+          label: "Playoff Matches",
           value: `<span class="mono">${(bundle.match_odds || []).length}</span>`,
-          sub: "Exact Dixon-Coles 90m & To-Advance lines",
+          sub: "Win &amp; advancement odds",
         },
         {
           label: "Simulations",
@@ -454,35 +454,35 @@
       return [
         { key: "rank", label: "#", align: "left", defaultDir: "asc" },
         { key: "team", label: "Club", align: "left", defaultDir: "asc" },
-        { key: "end_disp", label: `End ${prevSeason}`, defaultDir: "desc" },
-        { key: "continuity_pct", label: "Talent Cont.", defaultDir: "desc" },
-        { key: "roster_adj", label: "Roster Adj", defaultDir: "desc" },
-        { key: "off_disp", label: "Off. Elo", defaultDir: "desc", groupStart: true },
-        { key: "def_disp", label: "Def. Elo", defaultDir: "desc" },
-        { key: "ovr_disp", label: `Proj ${season}`, defaultDir: "desc", groupStart: true },
-        { key: "elo_change", label: `+/- vs ${prevSeason}`, defaultDir: "desc" },
+        { key: "end_disp", label: `End ${prevSeason}`, defaultDir: "desc", tip: `Final ${prevSeason} rating (100 = league average)` },
+        { key: "continuity_pct", label: "Continuity", defaultDir: "desc", tip: `Share of key ${prevSeason} talent returning to the club` },
+        { key: "roster_adj", label: "Roster Adj", defaultDir: "desc", tip: "Rating impact from projected roster strength and offseason moves" },
+        { key: "off_disp", label: "Offense", defaultDir: "desc", groupStart: true },
+        { key: "def_disp", label: "Defense", defaultDir: "desc" },
+        { key: "ovr_disp", label: `Proj ${season}`, defaultDir: "desc", groupStart: true, tip: `Projected ${season} overall rating (100 = league average)` },
+        { key: "elo_change", label: `+/- vs ${prevSeason}`, defaultDir: "desc", tip: `Total rating change from end of ${prevSeason} to projected ${season}` },
       ];
     }
     if (mode === "regular_season") {
       return [
         { key: "rank", label: "#", align: "left", defaultDir: "asc" },
         { key: "team", label: "Club", align: "left", defaultDir: "asc" },
-        { key: "off_disp", label: "Off. Elo", defaultDir: "desc", groupStart: true },
-        { key: "def_disp", label: "Def. Elo", defaultDir: "desc" },
-        { key: "points", label: "Exp. Pts", defaultDir: "desc", groupStart: true },
+        { key: "off_disp", label: "Offense", defaultDir: "desc", groupStart: true },
+        { key: "def_disp", label: "Defense", defaultDir: "desc" },
+        { key: "points", label: "Proj. Pts", defaultDir: "desc", groupStart: true },
         { key: "pts_change", label: "+/- Pts", defaultDir: "desc" },
-        { key: "avg_GD", label: "Exp. GD", defaultDir: "desc" },
+        { key: "avg_GD", label: "Proj. GD", defaultDir: "desc" },
         { key: "playoff_prob", label: "Playoffs", defaultDir: "desc", groupStart: true },
-        { key: "home_field_prob", label: "Top-4", defaultDir: "desc" },
+        { key: "home_field_prob", label: "Top 4", defaultDir: "desc" },
         { key: "shield", label: "Shield", defaultDir: "desc" },
-        { key: "champion", label: "Champ", defaultDir: "desc" },
+        { key: "champion", label: "Title", defaultDir: "desc" },
       ];
     }
     return [
       { key: "seed", label: "Seed", align: "left", defaultDir: "asc" },
       { key: "team", label: "Club", align: "left", defaultDir: "asc" },
-      { key: "off_disp", label: "Off. Elo", defaultDir: "desc", groupStart: true },
-      { key: "def_disp", label: "Def. Elo", defaultDir: "desc" },
+      { key: "off_disp", label: "Offense", defaultDir: "desc", groupStart: true },
+      { key: "def_disp", label: "Defense", defaultDir: "desc" },
       { key: "semi_prob", label: "Semis", defaultDir: "desc", groupStart: true },
       { key: "final_prob", label: "Final", defaultDir: "desc" },
       { key: "champ_prob", label: "Title", defaultDir: "desc" },
@@ -507,18 +507,18 @@
         : `${bundle.season} NWSL Playoff Projections`;
 
     document.getElementById("rankings-subtitle").textContent = hasDepth
-      ? "Click any column header to sort. Click any club row to inspect its projected depth chart & offseason moves."
-      : "Click any column header to sort. Historical replay from the tuned 2022–2026 core Elo + Dixon-Coles engine.";
+      ? "Click a club to view its projected depth chart and offseason moves."
+      : `End-of-season replay from the ${bundle.season} NWSL projections.`;
 
     const updatedEl = document.getElementById("rankings-updated");
     if (updatedEl) {
       if (isPrimary) {
         updatedEl.className = "update-badge";
-        updatedEl.innerHTML = `${CLOCK_ICON_SVG}<span>Last updated ${esc(updatedLabel)}</span>`;
+        updatedEl.innerHTML = `${CLOCK_ICON_SVG}<span>Updated ${esc(updatedLabel)}</span>`;
         updatedEl.title = utcRaw ? `Exact model build: ${utcRaw}` : "";
       } else {
         updatedEl.className = "update-badge update-badge--archive";
-        updatedEl.innerHTML = `${CLOCK_ICON_SVG}<span>Archive snapshot: ${esc(fmtHumanDate(bundle.as_of_date))}</span>`;
+        updatedEl.innerHTML = `${CLOCK_ICON_SVG}<span>Snapshot: ${esc(fmtHumanDate(bundle.as_of_date))}</span>`;
         updatedEl.title = utcRaw ? `Historical replay · Latest site build: ${utcRaw}` : "";
       }
     }
@@ -527,8 +527,8 @@
     if (hintEl) {
       hintEl.textContent =
         bundle.mode === "playoffs"
-          ? "Top 8 single-elimination playoff bracket"
-          : "Playoff cutline shown below #8";
+          ? "8-team knockout bracket"
+          : "Top 8 make playoffs";
     }
 
     const defaultSort = bundle.mode === "preseason" ? "ovr_disp" : bundle.mode === "regular_season" ? "points" : "champ_prob";
@@ -548,7 +548,8 @@
         ]
           .filter(Boolean)
           .join(" ");
-        return `<th class="${cls}" data-col="${c.key}">${c.label}<span class="sort-ind">${arrow}</span></th>`;
+        const tipAttr = c.tip ? ` title="${esc(c.tip)}"` : "";
+        return `<th class="${cls}" data-col="${c.key}"${tipAttr}>${c.label}<span class="sort-ind">${arrow}</span></th>`;
       })
       .join("")}</tr>`;
 
@@ -595,25 +596,15 @@
           const eloChg = getEloChange(t);
           const eloChgCls = eloChg > 0.05 ? "delta-pos" : eloChg < -0.05 ? "delta-neg" : "delta-flat";
           const eloChgTip = eloChg != null
-            ? `Net offseason change vs End ${bundle.season - 1}: ${fmtNum(eloChg, 1, true)} Elo pts (${fmtNum(t.end_disp, 1)} → ${fmtNum(t.ovr_disp, 1)}; includes reversion + Roster Adj ${fmtNum(t.roster_adj, 1, true)})`
+            ? `Change from end of ${bundle.season - 1}: ${fmtNum(eloChg, 1, true)} pts (${fmtNum(t.end_disp, 1)} → ${fmtNum(t.ovr_disp, 1)})`
             : "";
           const retPct = Math.max(0, Math.min(100, (t.continuity_pct ?? 0) * 100));
           const rawRetTxt = t.raw_continuity_pct != null ? fmtPct(t.raw_continuity_pct, 0) : fmtPct(t.continuity_pct, 0);
-          const revTxt =
-            t.reversion_rate_O != null && t.reversion_rate_D != null
-              ? `Off ${fmtPct(t.reversion_rate_O, 1)} / Def ${fmtPct(t.reversion_rate_D, 1)}`
-              : fmtPct(t.reversion_rate, 1);
-          const contTip = `Elo-Aligned Continuity: ${fmtPct(t.continuity_pct, 1)} | Raw Ret. Min: ${rawRetTxt} | Reversion: ${revTxt}`;
-          const adjParts = [];
-          if (t.anchor_disp != null && t.inc_disp != null) {
-            adjParts.push(`Anchor: ${fmtNum(t.anchor_disp, 2, true)} | IncCF: ${fmtNum(t.inc_disp, 2, true)}`);
-          }
-          if (t.net_goals != null) {
-            adjParts.push(`Counterfactual Net: ${fmtNum(t.net_goals, 2, true)} g+`);
-          }
-          const adjTip = adjParts.length
-            ? `Talent-Anchor + IncCF Lift: ${fmtNum(t.roster_adj, 2, true)} (${adjParts.join(" · ")})`
-            : `Roster Adj: ${fmtNum(t.roster_adj, 2, true)}`;
+          const contTip = `Returning core: ${fmtPct(t.continuity_pct, 0)} (${rawRetTxt} of ${bundle.season - 1} minutes returning)`;
+          const adjTip =
+            t.anchor_disp != null && t.inc_disp != null
+              ? `Roster adjustment: ${fmtNum(t.roster_adj, 1, true)} pts (Roster talent: ${fmtNum(t.anchor_disp, 1, true)} · Offseason additions: ${fmtNum(t.inc_disp, 1, true)})`
+              : `Roster adjustment: ${fmtNum(t.roster_adj, 1, true)} pts`;
           return `
             <tr class="${clickCls} ${isCut ? "cutline-row" : ""}" data-club="${esc(t.team)}">
               <td class="col-left rank-cell">${idx + 1}</td>
@@ -666,13 +657,13 @@
     }
 
     const footnoteRight = isPrimary
-      ? `<span class="mono" title="${esc(utcRaw ? `Exact model build: ${utcRaw}` : "")}">Last updated ${esc(updatedLabel)}</span>`
-      : `<span class="mono">Archive through ${esc(fmtHumanDate(bundle.as_of_date))}</span>`;
+      ? `<span class="mono" title="${esc(utcRaw ? `Exact model build: ${utcRaw}` : "")}">Updated ${esc(updatedLabel)}</span>`
+      : `<span class="mono">Snapshot: ${esc(fmtHumanDate(bundle.as_of_date))}</span>`;
 
     document.getElementById("rankings-footnote").innerHTML =
       bundle.mode === "preseason"
-        ? `<span>Ratings centered at 100.0 league mean. Bayesian Talent-Anchor reversion (O/D) + counterfactual incremental (IncCF) ASA g+ adjustments.</span>${footnoteRight}`
-        : `<span>90% xG / 10% Real Goals Elo · Symmetric HFA (30.0) · Dixon-Coles (&rho; = +0.08) · 10,000 simulations.</span>${footnoteRight}`;
+        ? `<span>100.0 = league average. Blends ${bundle.season - 1} ratings with projected ${bundle.season} rosters and offseason moves.</span>${footnoteRight}`
+        : `<span>100.0 = league average. Based on 10,000 season simulations from expected goals and match results.</span>${footnoteRight}`;
   }
 
   function renderMatchOddsAndSOS(bundle) {
@@ -682,7 +673,7 @@
 
     if (odds.length > 0 && bundle.mode === "regular_season") {
       oddsCard.hidden = false;
-      document.getElementById("match-odds-title").textContent = `${bundle.season} Upcoming Match Odds (${odds.length} Fixtures)`;
+      document.getElementById("match-odds-title").textContent = `Upcoming Match Odds (${odds.length})`;
       oddsGrid.innerHTML = odds
         .map((m) => {
           const hp = (m.Prob_Home * 100).toFixed(1);
@@ -692,7 +683,7 @@
             <div class="match-card">
               <div class="match-card-meta">
                 <span>Matchweek ${esc(m.matchday ?? "—")} · ${fmtHumanDate(m.game_date)}</span>
-                <span>Expected Goals</span>
+                <span>Proj. Goals</span>
               </div>
               <div class="match-teams-row">
                 <div class="match-side"><img src="${esc(logoFor(m.Home))}" alt="" /><span>${esc(m.Home)}</span></div>
@@ -791,14 +782,14 @@
     html += `<line x1="${pad.left}" y1="${cyAvg}" x2="${pad.left + plotW}" y2="${cyAvg}" stroke="#8C959F" stroke-width="1.3" stroke-dasharray="5,5" />`;
 
     // Quadrant labels
-    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + 22}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#2B618C">ELITE (STRONG OFF + DEF)</text>`;
-    html += `<text x="${pad.left + 12}" y="${pad.top + 22}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">HIGH-OCTANE ATTACK</text>`;
-    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + plotH - 12}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">LOCKDOWN DEFENSE</text>`;
+    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + 22}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#2B618C">ELITE (OFF + DEF)</text>`;
+    html += `<text x="${pad.left + 12}" y="${pad.top + 22}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">STRONG ATTACK</text>`;
+    html += `<text x="${pad.left + plotW - 12}" y="${pad.top + plotH - 12}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#656F7A">STRONG DEFENSE</text>`;
     html += `<text x="${pad.left + 12}" y="${pad.top + plotH - 12}" text-anchor="start" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="600" fill="#B42318">REBUILDING</text>`;
 
     // Axis titles
-    html += `<text x="${pad.left + plotW / 2}" y="${H - 12}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650">Defensive Elo (Higher = Better Defense)</text>`;
-    html += `<text x="18" y="${pad.top + plotH / 2}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650" transform="rotate(-90 18 ${pad.top + plotH / 2})">Offensive Elo (Higher = Better Attack)</text>`;
+    html += `<text x="${pad.left + plotW / 2}" y="${H - 12}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650">Defense Rating (Higher = Better)</text>`;
+    html += `<text x="18" y="${pad.top + plotH / 2}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" font-weight="600" fill="#3E4650" transform="rotate(-90 18 ${pad.top + plotH / 2})">Offense Rating (Higher = Better)</text>`;
 
     // Club nodes with smart label offsets to prevent overlap
     const placed = [];
@@ -839,15 +830,15 @@
         tt.innerHTML = `
           <div class="tt-title">#${t.rank} ${esc(t.team)}</div>
           <div class="tt-grid">
-            <span class="tt-k">Overall Elo</span><span class="tt-v">${fmtNum(t.ovr_disp, 1)}</span>
-            <span class="tt-k">Offensive</span><span class="tt-v">${fmtNum(t.off_disp, 1)}</span>
-            <span class="tt-k">Defensive</span><span class="tt-v">${fmtNum(t.def_disp, 1)}</span>
+            <span class="tt-k">Overall</span><span class="tt-v">${fmtNum(t.ovr_disp, 1)}</span>
+            <span class="tt-k">Offense</span><span class="tt-v">${fmtNum(t.off_disp, 1)}</span>
+            <span class="tt-k">Defense</span><span class="tt-v">${fmtNum(t.def_disp, 1)}</span>
             ${
               bundle.mode === "preseason"
-                ? `<span class="tt-k">vs End ${bundle.season - 1}</span><span class="tt-v">${fmtNum(getEloChange(t), 1, true)}</span>
-                   <span class="tt-k">Talent Cont.</span><span class="tt-v">${fmtPct(t.continuity_pct, 0)}${t.raw_continuity_pct != null ? ` (raw ${fmtPct(t.raw_continuity_pct, 0)})` : ""}</span>
+                ? `<span class="tt-k">vs ${bundle.season - 1}</span><span class="tt-v">${fmtNum(getEloChange(t), 1, true)}</span>
+                   <span class="tt-k">Continuity</span><span class="tt-v">${fmtPct(t.continuity_pct, 0)}</span>
                    <span class="tt-k">Roster Adj</span><span class="tt-v">${fmtNum(t.roster_adj, 1, true)}</span>`
-                : `<span class="tt-k">Exp. Points</span><span class="tt-v">${fmtNum(t.points, 1)}</span>
+                : `<span class="tt-k">Proj. Points</span><span class="tt-v">${fmtNum(t.points, 1)}</span>
                    <span class="tt-k">Title Odds</span><span class="tt-v">${fmtPct(t.champion, 1)}</span>`
             }
           </div>`;
@@ -933,13 +924,13 @@
     }
 
     const venueTag =
-      venue === "home_a" ? `${teamA.team} Home (+15 / -15)` : venue === "home_b" ? `${teamB.team} Home (-15 / +15)` : "Neutral Site (0 / 0)";
+      venue === "home_a" ? `${teamA.team} Home` : venue === "home_b" ? `${teamB.team} Home` : "Neutral Site";
 
     const knockoutHtml =
       format === "knockout"
         ? `
         <div class="knockout-panel">
-          <div class="knockout-title">Playoff Advancement Odds (90m + 30m ET + PKs)</div>
+          <div class="knockout-title">Odds to Advance (incl. ET &amp; PKs)</div>
           <div class="adv-grid">
             <div class="adv-box">
               <div class="adv-team">${esc(teamA.team)}</div>
@@ -968,7 +959,7 @@
           </div>
           <div class="sim-xg-center">
             <div class="sim-xg-score">${fmtNum(res.eGa, 2)} – ${fmtNum(res.eGb, 2)}</div>
-            <div class="sim-xg-sub">Expected Goals · ${esc(venueTag)}</div>
+            <div class="sim-xg-sub">Projected Goals · ${esc(venueTag)}</div>
           </div>
           <div class="sim-club-box">
             <img src="${esc(teamB.logo)}" alt="" />
@@ -985,19 +976,19 @@
 
         <div class="sim-outcome-cards">
           <div class="outcome-box home-accent">
-            <div class="outcome-lbl">${esc(teamA.team)} (90m)</div>
+            <div class="outcome-lbl">${esc(teamA.team)}${format === "knockout" ? " (90m)" : ""}</div>
             <div class="outcome-pct">${pA}%</div>
-            <div class="outcome-ml">ML ${probToAmerican(res.pA90)}</div>
+            <div class="outcome-ml">Odds ${probToAmerican(res.pA90)}</div>
           </div>
           <div class="outcome-box draw-accent">
             <div class="outcome-lbl">${format === "knockout" ? "Draw (To ET)" : "Draw"}</div>
             <div class="outcome-pct">${pD}%</div>
-            <div class="outcome-ml">ML ${probToAmerican(res.pD90)}</div>
+            <div class="outcome-ml">Odds ${probToAmerican(res.pD90)}</div>
           </div>
           <div class="outcome-box away-accent">
-            <div class="outcome-lbl">${esc(teamB.team)} (90m)</div>
+            <div class="outcome-lbl">${esc(teamB.team)}${format === "knockout" ? " (90m)" : ""}</div>
             <div class="outcome-pct">${pB}%</div>
-            <div class="outcome-ml">ML ${probToAmerican(res.pB90)}</div>
+            <div class="outcome-ml">Odds ${probToAmerican(res.pB90)}</div>
           </div>
         </div>
 
@@ -1006,8 +997,8 @@
 
       <div>
         <div class="heatmap-heading">
-          <span>Exact 90-Minute Scoreline Probabilities</span>
-          <span>Top 3 outlined</span>
+          <span>Likely Scorelines (90 min)</span>
+          <span>Top 3 highlighted</span>
         </div>
         <div class="heatmap-grid">${hmHtml}</div>
         <div class="hm-axis-title">Rows: ${esc(teamA.team)} Goals · Columns: ${esc(teamB.team)} Goals</div>
@@ -1085,7 +1076,7 @@
       return true;
     });
 
-    document.getElementById("moves-shown-count").textContent = `Showing ${filtered.length} of ${moves.length} moves`;
+    document.getElementById("moves-shown-count").textContent = `${filtered.length} of ${moves.length} moves`;
 
     const tbody = document.getElementById("moves-tbody");
     if (!filtered.length) {
@@ -1182,7 +1173,7 @@
     const eloChg = bundle.mode === "preseason" ? getEloChange(club) : null;
     const chgNote = eloChg != null ? ` (${fmtNum(eloChg, 1, true)} vs ${bundle.season - 1})` : "";
     document.getElementById("drawer-club-sub").textContent =
-      `#${club.rank} Projected · Overall ${fmtNum(club.ovr_disp, 1)}${chgNote} · Off ${fmtNum(club.off_disp, 1)} / Def ${fmtNum(club.def_disp, 1)}`;
+      `#${club.rank} · Overall ${fmtNum(club.ovr_disp, 1)}${chgNote} · Off ${fmtNum(club.off_disp, 1)} / Def ${fmtNum(club.def_disp, 1)}`;
 
     renderDrawerBody(bundle, club);
 
@@ -1209,24 +1200,20 @@
 
     const adjCls = (club.roster_adj ?? 0) > 0.05 ? "delta-pos" : (club.roster_adj ?? 0) < -0.05 ? "delta-neg" : "delta-flat";
 
-    const rawRetStr = club.raw_continuity_pct != null ? ` · raw ${fmtPct(club.raw_continuity_pct, 0)}` : "";
-    const revTip =
-      club.reversion_rate_O != null && club.reversion_rate_D != null
-        ? `Off ${fmtPct(club.reversion_rate_O, 1)} / Def ${fmtPct(club.reversion_rate_D, 1)} toward Talent-Anchor prior`
-        : `Reversion: ${fmtPct(club.reversion_rate, 1)}`;
-    const adjBreak =
+    const rawRetStr = club.raw_continuity_pct != null ? ` (${fmtPct(club.raw_continuity_pct, 0)} of total minutes)` : "";
+    const contTip = `Share of key ${bundle.season - 1} talent returning${rawRetStr}`;
+    const adjTip =
       club.anchor_disp != null && club.inc_disp != null
-        ? `Anchor ${fmtNum(club.anchor_disp, 2, true)} + IncCF ${fmtNum(club.inc_disp, 2, true)}`
-        : "Talent-Anchor + IncCF";
-    const netStr = club.net_goals != null ? ` (${fmtNum(club.net_goals, 1, true)} net CF g+)` : "";
-    const contTip = `Elo-aligned talent continuity (${club.end_disp >= 100 ? "positive talent > -0.025 g+/96" : "sub-par drag < +0.025 g+/96"}${rawRetStr})`;
+        ? `Roster talent: ${fmtNum(club.anchor_disp, 1, true)} · Offseason additions: ${fmtNum(club.inc_disp, 1, true)}`
+        : "Rating impact from roster moves";
+    const projTip = `Projected ${bundle.season} overall rating (100 = league average)`;
 
     const kpisHtml = `
       <div class="drawer-kpis">
-        <div class="drawer-kpi"><div class="drawer-kpi-k">End 2026</div><div class="drawer-kpi-v">${fmtNum(club.end_disp, 1)}</div></div>
-        <div class="drawer-kpi" title="${esc(contTip)}"><div class="drawer-kpi-k">Talent Cont.</div><div class="drawer-kpi-v">${fmtPct(club.continuity_pct, 0)}</div></div>
-        <div class="drawer-kpi" title="${esc(revTip)}"><div class="drawer-kpi-k">Reversion</div><div class="drawer-kpi-v">${fmtPct(club.reversion_rate, 0)}</div></div>
-        <div class="drawer-kpi" title="${esc(adjBreak + netStr)}"><div class="drawer-kpi-k">Roster Adj</div><div class="drawer-kpi-v ${adjCls}">${fmtNum(club.roster_adj, 1, true)}</div></div>
+        <div class="drawer-kpi"><div class="drawer-kpi-k">End ${bundle.season - 1}</div><div class="drawer-kpi-v">${fmtNum(club.end_disp, 1)}</div></div>
+        <div class="drawer-kpi" title="${esc(contTip)}"><div class="drawer-kpi-k">Continuity</div><div class="drawer-kpi-v">${fmtPct(club.continuity_pct, 0)}</div></div>
+        <div class="drawer-kpi" title="${esc(adjTip)}"><div class="drawer-kpi-k">Roster Adj</div><div class="drawer-kpi-v ${adjCls}">${fmtNum(club.roster_adj, 1, true)}</div></div>
+        <div class="drawer-kpi" title="${esc(projTip)}"><div class="drawer-kpi-k">Proj ${bundle.season}</div><div class="drawer-kpi-v">${fmtNum(club.ovr_disp, 1)}</div></div>
       </div>`;
 
     const pillsHtml = `<div class="pos-pills">${groups
@@ -1270,13 +1257,13 @@
           </div>`
           )
           .join("")}</div>`
-      : `<p style="font-size:0.84rem;color:var(--ink-muted)">No official 2026–27 roster moves recorded yet for ${esc(club.team)}.</p>`;
+      : `<p style="font-size:0.84rem;color:var(--ink-muted)">No offseason moves recorded yet for ${esc(club.team)}.</p>`;
 
     const body = document.getElementById("drawer-body");
     body.innerHTML = `
       ${kpisHtml}
       <div class="drawer-section-title">
-        <span>Projected ${bundle.season} Depth Chart (29,700 Min Budget)</span>
+        <span>Projected ${bundle.season} Depth Chart</span>
         <span>${filteredDc.length} players</span>
       </div>
       ${pillsHtml}
@@ -1289,14 +1276,14 @@
               <th>Status</th>
               <th>2026 Min</th>
               <th>Proj Min</th>
-              <th>g+/96</th>
+              <th title="Goals Added per 96 minutes (0.000 = league average)">g+/96</th>
             </tr>
           </thead>
           <tbody>${dcRows}</tbody>
         </table>
       </div>
       <div class="drawer-section-title">
-        <span>Tracked Offseason Moves</span>
+        <span>Offseason Moves</span>
         <span>${clubMoves.length} total</span>
       </div>
       ${movesHtml}
@@ -1339,9 +1326,8 @@
       renderMethodology();
 
       const footerEl = document.getElementById("footer-updated");
-      footerEl.textContent = state.data.generated_utc
-        ? `Last updated: ${fmtUpdateTimestamp(state.data.generated_utc)} (${fmtUtcRaw(state.data.generated_utc)})`
-        : "";
+      footerEl.textContent = state.data.generated_utc ? `Updated ${fmtUpdateTimestamp(state.data.generated_utc)}` : "";
+      if (state.data.generated_utc) footerEl.title = fmtUtcRaw(state.data.generated_utc);
     } catch (err) {
       document.getElementById("as-of-meta").textContent = `Error loading model data: ${err.message}`;
     }
