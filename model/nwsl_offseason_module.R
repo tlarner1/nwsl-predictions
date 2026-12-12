@@ -724,9 +724,13 @@ compute_actual_squad_strength <- function(asa_stats, player_ratings, prev_season
 # Read user player-status / minute overrides directly from an interactive
 # 2027_Projected_Depth_Charts.xlsx (Depth_Charts tab) or CSV file.
 read_depth_chart_overrides <- function(path) {
+  empty_ov <- tibble(
+    team_name = character(), player_name = character(),
+    pos_group = character(), position = character(),
+    role = character(), min_override = numeric()
+  )
   if (is.null(path) || is.na(path) || !nzchar(path) || !file.exists(path)) {
-    return(tibble(team_name = character(), player_name = character(),
-                  role = character(), min_override = numeric()))
+    return(empty_ov)
   }
 
   ext <- tolower(tools::file_ext(path))
@@ -744,12 +748,13 @@ read_depth_chart_overrides <- function(path) {
   })
 
   if (nrow(raw) == 0 || !all(c("team_name", "player_name") %in% names(raw))) {
-    return(tibble(team_name = character(), player_name = character(),
-                  role = character(), min_override = numeric()))
+    return(empty_ov)
   }
 
-  if (!("role" %in% names(raw)))         raw$role         <- NA_character_
-  if (!("min_override" %in% names(raw))) raw$min_override <- NA_character_
+  if (!("pos_group" %in% names(raw)))     raw$pos_group     <- NA_character_
+  if (!("position" %in% names(raw)))      raw$position      <- NA_character_
+  if (!("role" %in% names(raw)))          raw$role          <- NA_character_
+  if (!("min_override" %in% names(raw)))  raw$min_override  <- NA_character_
   if (!("rating_source" %in% names(raw))) raw$rating_source <- NA_character_
 
   raw |>
@@ -762,6 +767,15 @@ read_depth_chart_overrides <- function(path) {
     mutate(
       team_name    = standardize_club_name(team_name),
       player_name  = trimws(as.character(player_name)),
+      pos_clean    = toupper(trimws(as.character(coalesce(position, "")))),
+      pos_clean    = if_else(!nzchar(pos_clean) | startsWith(pos_clean, "="), NA_character_, pos_clean),
+      grp_raw      = toupper(trimws(as.character(coalesce(pos_group, "")))),
+      grp_raw      = if_else(!nzchar(grp_raw) | startsWith(grp_raw, "="), NA_character_, grp_raw),
+      grp_clean    = case_when(
+        !is.na(grp_raw) & grp_raw %in% c("GK", "CB", "FB", "MID", "FWD") ~ grp_raw,
+        !is.na(pos_clean)                                                ~ map_pos_to_group(pos_clean),
+        TRUE                                                             ~ NA_character_
+      ),
       role_clean   = trimws(as.character(coalesce(role, ""))),
       # Ignore Google Sheets formula errors / =AI(...) placeholders and Replacement tags
       role_clean   = if_else(
@@ -776,6 +790,8 @@ read_depth_chart_overrides <- function(path) {
     transmute(
       team_name    = team_name,
       player_name  = player_name,
+      pos_group    = grp_clean,
+      position     = pos_clean,
       role         = role_clean,
       min_override = min_ov_num
     )
@@ -840,18 +856,27 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
     proj_rosters <- proj_rosters |>
       anti_join(removals, by = c("team_name", "player_key"))
 
-    # 2. Apply role/minute overrides for returning players
+    # 2. Apply role/minute/position overrides for returning players
     ret_overrides <- moves |>
       filter(move_type == "ROLE_OVERRIDE", !is.na(to_team)) |>
-      select(team_name = to_team, player_key, new_role = role, new_min = min_override)
+      mutate(
+        new_pos = if_else(
+          is.na(position) | !nzchar(trimws(as.character(position))),
+          NA_character_,
+          toupper(trimws(as.character(position)))
+        )
+      ) |>
+      select(team_name = to_team, player_key, new_pos, new_role = role, new_min = min_override)
     if (nrow(ret_overrides) > 0) {
       proj_rosters <- proj_rosters |>
         left_join(ret_overrides, by = c("team_name", "player_key")) |>
         mutate(
+          position     = coalesce(new_pos, position),
+          pos_group    = if_else(!is.na(new_pos), map_pos_to_group(new_pos), pos_group),
           role         = coalesce(as.character(new_role), role),
           min_override = coalesce(suppressWarnings(as.numeric(new_min)), min_override)
         ) |>
-        select(-new_role, -new_min)
+        select(-new_pos, -new_role, -new_min)
     }
 
     # 3. Add incoming players (NWSL transfers, SEI returns, international transfers, college rookies)
@@ -953,30 +978,45 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
     ))
   }
 
-  # 3b. Apply interactive depth-chart status / minute overrides (from 2027_Projected_Depth_Charts.xlsx)
+  # 3b. Apply interactive depth-chart status / minute / position overrides (from 2027_Projected_Depth_Charts.xlsx)
   if (!is.null(depth_chart_overrides_df) && nrow(depth_chart_overrides_df) > 0) {
-    dc_ov <- depth_chart_overrides_df |>
+    dc_in <- depth_chart_overrides_df
+    if (!("position" %in% names(dc_in)))  dc_in$position  <- NA_character_
+    if (!("pos_group" %in% names(dc_in))) dc_in$pos_group <- NA_character_
+
+    dc_ov <- dc_in |>
       mutate(
         team_name  = standardize_club_name(team_name),
         player_key = normalize_player_key(player_name),
+        dc_pos     = if_else(is.na(position) | !nzchar(trimws(as.character(position))),
+                             NA_character_, toupper(trimws(as.character(position)))),
+        dc_grp_raw = if_else(is.na(pos_group) | !nzchar(trimws(as.character(pos_group))),
+                             NA_character_, toupper(trimws(as.character(pos_group)))),
+        dc_grp     = case_when(
+          !is.na(dc_grp_raw) & dc_grp_raw %in% c("GK", "CB", "FB", "MID", "FWD") ~ dc_grp_raw,
+          !is.na(dc_pos)                                                          ~ map_pos_to_group(dc_pos),
+          TRUE                                                                    ~ NA_character_
+        ),
         dc_role    = if_else(is.na(role) | !nzchar(trimws(as.character(role))), NA_character_, trimws(as.character(role))),
         dc_min     = suppressWarnings(as.numeric(min_override)),
         dc_min     = if_else(!is.na(dc_min) & dc_min >= 0, dc_min, NA_real_)
       ) |>
-      filter(!is.na(dc_role) | !is.na(dc_min)) |>
+      filter(!is.na(dc_role) | !is.na(dc_min) | !is.na(dc_pos) | !is.na(dc_grp)) |>
       group_by(team_name, player_key) |>
       slice_tail(n = 1) |>
       ungroup() |>
-      select(team_name, player_key, dc_role, dc_min)
+      select(team_name, player_key, dc_pos, dc_grp, dc_role, dc_min)
 
     if (nrow(dc_ov) > 0) {
       matched_ov <- proj_rosters |>
         inner_join(dc_ov, by = c("team_name", "player_key"))
       if (nrow(matched_ov) > 0) {
         ov_desc <- pmap_chr(
-          list(matched_ov$team_name, matched_ov$player_name, matched_ov$dc_role, matched_ov$dc_min),
-          function(tm, pn, rl, mn) {
+          list(matched_ov$team_name, matched_ov$player_name, matched_ov$position,
+               matched_ov$dc_pos, matched_ov$dc_role, matched_ov$dc_min),
+          function(tm, pn, orig_ps, new_ps, rl, mn) {
             tag <- c(
+              if (!is.na(new_ps) && new_ps != orig_ps) sprintf("%s->%s", orig_ps, new_ps) else NULL,
               if (!is.na(rl)) rl else NULL,
               if (!is.na(mn)) sprintf("min=%d", round(mn)) else NULL
             )
@@ -990,6 +1030,12 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
       proj_rosters <- proj_rosters |>
         left_join(dc_ov, by = c("team_name", "player_key")) |>
         mutate(
+          position = coalesce(dc_pos, position),
+          pos_group = case_when(
+            !is.na(dc_grp) ~ dc_grp,
+            !is.na(dc_pos) ~ map_pos_to_group(dc_pos),
+            TRUE           ~ pos_group
+          ),
           role = case_when(
             !is.na(dc_role) & tolower(dc_role) == "auto" ~ NA_character_,
             !is.na(dc_role)                              ~ dc_role,
@@ -997,7 +1043,7 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
           ),
           min_override = coalesce(dc_min, min_override)
         ) |>
-        select(-dc_role, -dc_min)
+        select(-dc_pos, -dc_grp, -dc_role, -dc_min)
     }
   }
 

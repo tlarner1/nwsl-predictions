@@ -201,4 +201,41 @@ assert_near(res_anc$pre_bO[3], 920 * (1 - res_anc$reversion_rate_O[3]) + 990 * r
             "Rebuilder blends toward new Prior_O + IncCF boost")
 message("  Verified Talent-Anchor convex blend & IncCF reconciliation!")
 
+message("=== [Test 7] Position + Role Override (Angel City FC: Savannah King FB -> CB Main Starter) ===")
+sk_ov <- ov |> filter(team_name == "Angel City FC", player_name == "Savannah King")
+assert_true(nrow(sk_ov) == 1, "Savannah King override must exist in 2027_Projected_Depth_Charts.xlsx")
+assert_true(sk_ov$pos_group == "CB" && sk_ov$position == "CB", "Savannah King override must set pos_group/position = CB")
+assert_true(sk_ov$role == "Main Starter", "Savannah King override must set role = Main Starter")
+
+mock_ac_asa <- tibble(
+  player_id      = c("p_sams", "p_dimaria", "p_gthompson", "p_shores", "p_sking", "p_cherry"),
+  team_id        = rep("t_ac", 6),
+  season         = rep(2026L, 6),
+  position       = c("CB", "CB", "FB", "FB", "FB", "FB"),
+  minutes_played = c(3158, 2, 3156, 2767, 1432, 119),
+  gplus_total    = c(-0.93, 0.0, 0.99, 1.30, -0.55, 0.0),
+  gplus_off      = c(-0.15, 0.0, 0.60, 0.95, -0.27, 0.0),
+  gplus_def      = c(-0.78, 0.0, 0.39, 0.35, -0.28, 0.0),
+  team_name      = rep("Angel City FC", 6),
+  player_name    = c("Emily Sams", "Maddie Dimaria", "Gisele Thompson", "Evelyn Shores", "Savannah King", "Karsyn Cherry"),
+  birth_date     = NA_character_,
+  nationality    = NA_character_,
+  primary_pos    = c("CB", "CB", "FB", "FB", "FB", "FB")
+)
+off_ac <- compute_offseason_adjustments_from_moves(
+  asa_stats                = mock_ac_asa,
+  target_season            = 2027L,
+  moves_df                 = NULL,
+  sd_df                    = NULL,
+  depth_chart_overrides_df = ov
+)
+ac_dc <- off_ac$depth_charts |> filter(team_name == "Angel City FC")
+sk_row <- ac_dc |> filter(player_name == "Savannah King")
+assert_true(sk_row$pos_group == "CB" && sk_row$position == "CB", "Savannah King projected in CB group")
+assert_near(sk_row$proj_min, 2400, 0.5, "Savannah King gets 2400 min as CB Main Starter")
+assert_near((ac_dc |> filter(player_name == "Emily Sams"))$proj_min, 2600, 0.5, "Emily Sams gets 2600 CB min")
+assert_near((ac_dc |> filter(player_name == "Maddie Dimaria"))$proj_min, 400, 0.5, "Maddie Dimaria drops to 400 backup CB min")
+assert_true(!any(ac_dc$player_name == "Replacement (CB)"), "No Replacement (CB) minutes needed when Savvy King starts at CB")
+message("  Verified Angel City CB depth chart: Emily Sams=2600, Savannah King=2400, Maddie Dimaria=400!")
+
 message("ALL DEPTH-CHART OVERRIDE, ALIGNED CONTINUITY & TALENT-ANCHOR TESTS PASSED!")
