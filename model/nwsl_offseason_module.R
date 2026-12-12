@@ -31,6 +31,10 @@
 #   3. College / U-18 signings:
 #      3-tier empirical Year-1 rookie priors (Blue-Chip / Power-4 Starter / Depth).
 #   4. Position-group minute budgets (GK 2700, CB 5400, FB 5400, MID 8100, FWD 8100):
+#      Prior-season ASA minutes are normalized per club to the 29,700-minute budget
+#      (eliminating stoppage-time and playoff/extra-time inflation) before computing
+#      allocator priority and talent continuity, while raw minutes_played is retained
+#      for g+/96 rates, Empirical-Bayes shrinkage, and depth-chart display.
 #      Unreplaced departures scale up bench/replacement minutes automatically;
 #      low-rated backup signings sit behind incumbents; uncertain battles split smoothly.
 # ==============================================================================
@@ -546,6 +550,7 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
       position       = "REPL",
       pos_group      = NA_character_,
       prior_team_min = 0,
+      prior_min_norm = 0,
       rating_g96     = params$replacement_g96,
       off_g96        = params$replacement_g96 * 0.5,
       def_g96        = params$replacement_g96 * 0.5,
@@ -554,6 +559,10 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
       role           = NA_character_,
       rating_source  = "Replacement"
     ))
+  }
+
+  if (!("prior_min_norm" %in% names(group_df))) {
+    group_df$prior_min_norm <- NA_real_
   }
 
   df <- group_df |>
@@ -567,10 +576,15 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
         is_main_starter ~ pmin(max_min, if_else(toupper(coalesce(as.character(pos_group), "")) == "GK", 2600, 2400)),
         TRUE            ~ 0
       ),
+      prior_min_eff = if_else(
+        !is.na(prior_min_norm),
+        pmin(max_min, as.numeric(prior_min_norm)),
+        prior_team_min
+      ),
       talent_min_prior = pmax(250, pmin(max_min, 1250 + rating_g96 * 16000)),
       base_priority = case_when(
         has_min_ov                        ~ raw_lock_min,
-        is_returning & prior_team_min > 0 ~ 0.65 * prior_team_min + 0.35 * talent_min_prior,
+        is_returning & prior_min_eff > 0  ~ 0.65 * prior_min_eff + 0.35 * talent_min_prior,
         TRUE                              ~ talent_min_prior
       ),
       priority = case_when(
@@ -631,6 +645,7 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
       position       = grp_name,
       pos_group      = grp_name,
       prior_team_min = 0,
+      prior_min_norm = 0,
       rating_g96     = params$replacement_g96,
       off_g96        = params$replacement_g96 * o_share,
       def_g96        = params$replacement_g96 * (1 - o_share),
@@ -654,6 +669,14 @@ project_team_depth_chart <- function(team_roster_df, params = OFFSEASON_DEFAULTS
     allocate_group_minutes(sub, params$group_budgets[[g]], params$group_max_min[[g]], params) |>
       mutate(pos_group = g)
   })
+  allocated <- allocated |>
+    mutate(
+      prior_cap_min = if ("prior_min_norm" %in% names(allocated)) {
+        coalesce(as.numeric(prior_min_norm), prior_team_min)
+      } else {
+        prior_team_min
+      }
+    )
 
   summary_df <- allocated |>
     summarise(
@@ -661,20 +684,21 @@ project_team_depth_chart <- function(team_roster_df, params = OFFSEASON_DEFAULTS
       squad_D            = sum((proj_min / 96) * def_g96, na.rm = TRUE),
       squad_total        = squad_O + squad_D,
       total_min          = sum(proj_min, na.rm = TRUE),
-      # Cap each returning player's continuity credit at their prior-year minutes with the club
-      # so a 300-min backup replacing a departed 2,700-min starter properly lowers continuity_pct!
-      returning_min      = sum(pmin(proj_min[is_returning], prior_team_min[is_returning]), na.rm = TRUE),
+      # Cap each returning player's continuity credit at their budget-normalized prior-year
+      # minutes with the club (matching compute_actual_squad_strength()) so a 300-min backup
+      # replacing a departed 2,700-min starter lowers continuity without ET/stoppage penalty.
+      returning_min      = sum(pmin(proj_min[is_returning], prior_cap_min[is_returning]), na.rm = TRUE),
       raw_continuity_pct = returning_min / total_min,
-      # Quality-weighted retention numerators (paired with prior-season club denominators):
+      # Quality-weighted retention numerators (paired with normalized prior-season club denominators):
       #   pos_credit weights above-replacement talent: max(0, rating_g96 + band)
       #   neg_credit weights sub-par / drag minutes:   max(0, band - rating_g96)
       ret_pos_credit     = sum(
-        pmin(proj_min[is_returning], prior_team_min[is_returning]) *
+        pmin(proj_min[is_returning], prior_cap_min[is_returning]) *
           pmax(0, rating_g96[is_returning] + band),
         na.rm = TRUE
       ),
       ret_neg_credit     = sum(
-        pmin(proj_min[is_returning], prior_team_min[is_returning]) *
+        pmin(proj_min[is_returning], prior_cap_min[is_returning]) *
           pmax(0, band - rating_g96[is_returning]),
         na.rm = TRUE
       ),
@@ -711,8 +735,8 @@ compute_actual_squad_strength <- function(asa_stats, player_ratings, prev_season
       prev_squad_O   = sum((norm_min / 96) * off_g96, na.rm = TRUE),
       prev_squad_D   = sum((norm_min / 96) * def_g96, na.rm = TRUE),
       prev_total     = prev_squad_O + prev_squad_D,
-      prev_pos_denom = sum(minutes_played * pmax(0, rating_g96 + band), na.rm = TRUE),
-      prev_neg_denom = sum(minutes_played * pmax(0, band - rating_g96), na.rm = TRUE),
+      prev_pos_denom = sum(norm_min * pmax(0, rating_g96 + band), na.rm = TRUE),
+      prev_neg_denom = sum(norm_min * pmax(0, band - rating_g96), na.rm = TRUE),
       .groups        = "drop"
     )
 }
@@ -823,6 +847,17 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
     ) |>
     mutate(player_key = normalize_player_key(player_name)) |>
     left_join(player_ratings |> select(player_id, rating_g96, off_g96, def_g96), by = "player_id") |>
+    group_by(team_name) |>
+    mutate(
+      .team_prior_min = sum(prior_team_min, na.rm = TRUE),
+      prior_min_norm  = if_else(
+        .team_prior_min > 0,
+        prior_team_min * (sum(params$group_budgets) / .team_prior_min),
+        0
+      )
+    ) |>
+    ungroup() |>
+    select(-.team_prior_min) |>
     mutate(
       pos_group     = map_pos_to_group(position),
       o_share       = coalesce(unname(params$pos_off_share[position]), 0.50),
@@ -937,6 +972,7 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
           pos_group      = grp,
           player_key     = pkey,
           prior_team_min = 0,
+          prior_min_norm = 0,
           rating_g96     = r96,
           off_g96        = o96,
           def_g96        = d96,

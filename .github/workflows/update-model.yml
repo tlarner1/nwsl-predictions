@@ -121,7 +121,7 @@ jobs:
             fi
           fi
 
-      - name: Verify depth-chart status override ingestion & allocation
+      - name: Verify depth-chart overrides, minute normalization & allocation
         run: |
           R_LIBS_USER=~/R/library Rscript model/test_depth_chart_overrides.R
 

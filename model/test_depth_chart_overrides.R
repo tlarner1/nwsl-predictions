@@ -238,4 +238,122 @@ assert_near((ac_dc |> filter(player_name == "Maddie Dimaria"))$proj_min, 400, 0.
 assert_true(!any(ac_dc$player_name == "Replacement (CB)"), "No Replacement (CB) minutes needed when Savvy King starts at CB")
 message("  Verified Angel City CB depth chart: Emily Sams=2600, Savannah King=2400, Maddie Dimaria=400!")
 
+message("=== [Test 8] Prior-Season Minute Normalization (Stoppage Time & Playoff/ET Invariance) ===")
+reg_slots <- tibble(
+  position       = c("GK", "GK", "CB", "CB", "CB", "FB", "FB", "FB", "CM", "CM", "CM", "CM", "ST", "W", "W", "ST"),
+  minutes_played = c(2090, 610, 2400, 2200, 800, 2400, 2200, 800, 2400, 2300, 2200, 1200, 2400, 2300, 2200, 1200),
+  gplus_off      = c(0.10, -0.05, 0.30, 0.15, -0.15, 0.50, 0.25, -0.15, 0.80, 0.40, 0.15, -0.35, 1.50, 0.90, 0.30, -0.50),
+  gplus_def      = c(0.80, -0.15, 0.90, 0.45, -0.35, 0.50, 0.20, -0.25, 0.40, 0.20, 0.05, -0.25, 0.20, 0.10, 0.05, -0.15)
+) |>
+  mutate(
+    slot_id     = row_number(),
+    gplus_total = gplus_off + gplus_def
+  )
+
+et_mult <- 1.30
+w_recent <- OFFSEASON_DEFAULTS$season_weights[1]
+m0_slots <- unname(OFFSEASON_DEFAULTS$shrinkage_m0[reg_slots$position])
+sf_reg   <- (w_recent * reg_slots$minutes_played) / (w_recent * reg_slots$minutes_played + m0_slots)
+sf_et    <- (w_recent * (reg_slots$minutes_played * et_mult)) / (w_recent * (reg_slots$minutes_played * et_mult) + m0_slots)
+g_scale  <- et_mult * (sf_reg / sf_et)
+
+mock_et_asa <- bind_rows(
+  reg_slots |>
+    transmute(
+      player_id      = sprintf("reg_%02d", slot_id),
+      team_id        = "t_reg",
+      season         = 2026L,
+      position       = position,
+      minutes_played = minutes_played,
+      gplus_total    = gplus_total,
+      gplus_off      = gplus_off,
+      gplus_def      = gplus_def,
+      team_name      = "Club Reg",
+      player_name    = sprintf("Reg Player %02d", slot_id),
+      birth_date     = NA_character_,
+      nationality    = NA_character_,
+      primary_pos    = position
+    ),
+  reg_slots |>
+    transmute(
+      player_id      = sprintf("et_%02d", slot_id),
+      team_id        = "t_et",
+      season         = 2026L,
+      position       = position,
+      minutes_played = minutes_played * et_mult,
+      gplus_total    = gplus_total * g_scale,
+      gplus_off      = gplus_off * g_scale,
+      gplus_def      = gplus_def * g_scale,
+      team_name      = "Club ET",
+      player_name    = sprintf("ET Player %02d", slot_id),
+      birth_date     = NA_character_,
+      nationality    = NA_character_,
+      primary_pos    = position
+    )
+)
+
+# 8a: Zero moves — Club ET (38,610 raw min) must match Club Reg (29,700 raw min) exactly
+off_et_0 <- compute_offseason_adjustments_from_moves(
+  asa_stats     = mock_et_asa,
+  target_season = 2027L,
+  moves_df      = NULL,
+  sd_df         = NULL
+)
+adj_0 <- off_et_0$team_adjustments
+reg_0 <- adj_0 |> filter(Team == "Club Reg")
+et_0  <- adj_0 |> filter(Team == "Club ET")
+
+assert_near(et_0$pos_continuity_pct, reg_0$pos_continuity_pct, 1e-5, "ET vs Reg pos_continuity_pct (0 moves)")
+assert_near(et_0$neg_continuity_pct, reg_0$neg_continuity_pct, 1e-5, "ET vs Reg neg_continuity_pct (0 moves)")
+assert_near(et_0$raw_continuity_pct, reg_0$raw_continuity_pct, 1e-5, "ET vs Reg raw_continuity_pct (0 moves)")
+assert_near(et_0$squad_O,            reg_0$squad_O,            1e-5, "ET vs Reg squad_O (0 moves)")
+assert_near(et_0$squad_D,            reg_0$squad_D,            1e-5, "ET vs Reg squad_D (0 moves)")
+assert_near(reg_0$inc_cf_O,          0,                        1e-6, "Reg inc_cf_O == 0 (0 moves)")
+assert_near(et_0$inc_cf_O,           0,                        1e-6, "ET inc_cf_O == 0 (0 moves)")
+assert_near(reg_0$inc_cf_D,          0,                        1e-6, "Reg inc_cf_D == 0 (0 moves)")
+assert_near(et_0$inc_cf_D,           0,                        1e-6, "ET inc_cf_D == 0 (0 moves)")
+assert_near(reg_0$net_O_goals,       0,                        1e-6, "Reg net_O_goals == 0 (0 moves)")
+assert_near(et_0$net_O_goals,        0,                        1e-6, "ET net_O_goals == 0 (0 moves)")
+assert_near(reg_0$net_D_goals,       0,                        1e-6, "Reg net_D_goals == 0 (0 moves)")
+assert_near(et_0$net_D_goals,        0,                        1e-6, "ET net_D_goals == 0 (0 moves)")
+assert_true(et_0$pos_continuity_pct >= 0.96, "Club ET with 0 departures must retain >=96% pos continuity")
+et_dc_0 <- off_et_0$depth_charts |> filter(team_name == "Club ET")
+assert_true(max(et_dc_0$prior_team_min) > 2700, "Display prior_team_min must remain raw ASA minutes (>2700)")
+
+# 8b: Identical incoming signing — newcomer gets identical minutes & IncCF on both clubs
+moves_et_in <- tibble(
+  player_name        = c("New Star Reg", "New Star ET"),
+  move_type          = c("INTL_TRANSFER", "INTL_TRANSFER"),
+  from_team          = c(NA_character_, NA_character_),
+  to_team            = c("Club Reg", "Club ET"),
+  position           = c("CM", "CM"),
+  soccerdonna_mv_eur = c(NA_real_, NA_real_),
+  transfer_fee_usd   = c(NA_real_, NA_real_),
+  age                = c(24, 24),
+  nt_caps            = c(10L, 10L),
+  league_tier        = c(1L, 1L),
+  rookie_tier        = c(NA_integer_, NA_integer_),
+  role               = c("Rotation", "Rotation"),
+  min_override       = c(NA_real_, NA_real_)
+)
+off_et_in <- compute_offseason_adjustments_from_moves(
+  asa_stats     = mock_et_asa,
+  target_season = 2027L,
+  moves_df      = moves_et_in,
+  sd_df         = NULL
+)
+adj_in <- off_et_in$team_adjustments
+reg_in <- adj_in |> filter(Team == "Club Reg")
+et_in  <- adj_in |> filter(Team == "Club ET")
+min_new_reg <- (off_et_in$depth_charts |> filter(team_name == "Club Reg", player_name == "New Star Reg"))$proj_min
+min_new_et  <- (off_et_in$depth_charts |> filter(team_name == "Club ET",  player_name == "New Star ET"))$proj_min
+
+assert_near(min_new_et,               min_new_reg,               0.1,  "Incoming signing gets identical proj_min on ET vs Reg")
+assert_near(et_in$inc_cf_O,           reg_in$inc_cf_O,           1e-5, "ET vs Reg inc_cf_O (identical signing)")
+assert_near(et_in$inc_cf_D,           reg_in$inc_cf_D,           1e-5, "ET vs Reg inc_cf_D (identical signing)")
+assert_near(et_in$pos_continuity_pct, reg_in$pos_continuity_pct, 1e-5, "ET vs Reg pos_continuity_pct (identical signing)")
+assert_near(et_in$neg_continuity_pct, reg_in$neg_continuity_pct, 1e-5, "ET vs Reg neg_continuity_pct (identical signing)")
+message(sprintf("  Verified ET vs Reg invariance: 0-move pos_cont=%.1f%% vs %.1f%% | signing proj_min=%.1f vs %.1f, IncCF_O=%.3f vs %.3f",
+                et_0$pos_continuity_pct*100, reg_0$pos_continuity_pct*100, min_new_et, min_new_reg, et_in$inc_cf_O, reg_in$inc_cf_O))
+
 message("ALL DEPTH-CHART OVERRIDE, ALIGNED CONTINUITY & TALENT-ANCHOR TESTS PASSED!")
