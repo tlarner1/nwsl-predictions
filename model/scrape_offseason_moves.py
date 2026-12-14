@@ -131,9 +131,36 @@ STAFF_EXCLUSIONS = (
     "head coach", "assistant coach", "goalkeeper coach", "sporting director",
     "general manager", "president", "chief ", "ceo", "cfo", "technical director",
     "performance center", "stadium", "kit", "jersey", "sponsor", "partner",
-    "broadcast", "ticket", "schedule", "uswnt", "national team", "best xi",
-    "mvp", "player of the", "concacaf", "world cup", "playoff", "championship",
-    "sign up", "newsletter", "podcast", "community", "award", "all-star",
+    "broadcast", "ticket", "schedule",
+    "sign up", "signing day", "newsletter", "podcast", "community",
+    "match recap", "match preview", "recap:", "preview:", "autograph",
+)
+
+SOFT_TOPIC_EXCLUSIONS = (
+    "uswnt", "national team", "best xi", "mvp", "player of the",
+    "concacaf", "world cup", "playoff", "championship", "award", "all-star",
+    "called up", "call-up", "training camp",
+)
+
+STRONG_MOVE_RE = re.compile(
+    r"\b(?:re-?sign(?:s|ed|ing)?|sign(?:s|ed|ing)?|acquir(?:e|es|ed|ing)|"
+    r"trad(?:e|es|ed|ing)|transfer(?:s|red|ring)?|retir(?:e|es|ed|ing|ement)|"
+    r"extend(?:s|ed|ing)?|extension(?:s)?|new contract(?:s)?|contract option(?:s)?|"
+    r"free agen(?:t|ts|cy)|mutually|part(?:s|ed|ing)? ways|depart(?:s|ed|ing|ure)|"
+    r"loan(?:s|ed|ing)?)\b"
+)
+
+CLUB_RETURN_TARGETS = sorted(
+    set(SOCCERDONNA_CLUB_MAP.keys())
+    | {
+        "kansas city", "portland", "seattle", "chicago", "houston", "orlando",
+        "utah", "denver", "boston", "louisville", "san diego", "washington",
+        "north carolina", "los angeles", "bay area",
+        "spirit", "thorns", "courage", "pride", "wave", "reign",
+        "royals", "current", "dash", "stars", "legacy", "summit", "racing",
+    },
+    key=len,
+    reverse=True,
 )
 
 EOS_HEADLINE_KW = (
@@ -630,13 +657,26 @@ def is_eos_headline(title: str) -> bool:
     return any(k in tl for k in EOS_HEADLINE_KW)
 
 
+def _returns_to_nwsl_club(tl: str) -> bool:
+    if "returns to" not in tl:
+        return False
+    m = re.search(r"\breturns to\s+(?:the\s+)?(.+)$", tl)
+    if not m:
+        return False
+    after = m.group(1)
+    return any(re.match(rf"{re.escape(alias)}\b", after) for alias in CLUB_RETURN_TARGETS)
+
+
 def is_move_headline(title: str) -> bool:
     if is_eos_headline(title):
         return True
     tl = title.lower()
     if any(ex in tl for ex in STAFF_EXCLUSIONS):
         return False
-    return any(kw in tl for kw in MOVE_HEADLINE_KW)
+    has_strong_move = bool(STRONG_MOVE_RE.search(tl)) or _returns_to_nwsl_club(tl)
+    if any(ex in tl for ex in SOFT_TOPIC_EXCLUSIONS):
+        return has_strong_move
+    return has_strong_move
 
 
 def find_mentioned_clubs(title: str) -> list[str]:
@@ -1121,7 +1161,10 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                         continue
 
                 # Case D: Incoming signing / acquisition from another NWSL club
-                if any(k in tl for k in ("sign", "acquir", "returns to", "adds ")):
+                if (
+                    re.search(r"\b(?:re-?sign|sign)(?:s|ed|ing)?\b|\bacquir(?:e|es|ed|ing)\b|\badds\b", tl)
+                    or _returns_to_nwsl_club(tl)
+                ):
                     if asa_team and asa_team != club and str(rec.get("last_season")) == "2026":
                         record_club_move({
                             "action": "UPSERT",
