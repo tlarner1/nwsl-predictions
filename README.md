@@ -9,12 +9,14 @@ Public web dashboard and automated R modeling pipeline for National Women's Socc
   - **Live Matchup Simulator:** Exact Dixon-Coles (`rho = +0.08`) 90-minute + Knockout (ET/PK) calculator with fair American moneylines and 5×5 exact scoreline probability heatmaps.
   - **Offseason Tracker:** Searchable, club- and move-type-filterable ledger of verified 2026–27 NWSL transactions.
   - **Methodology & Backtest:** Full model documentation and 2022–2026 5-fold LOSO-CV benchmark results (`n = 940` matches).
-- **Automated Updates (`.github/workflows/update-model.yml`):** Re-runs the R pipeline twice daily (or whenever `model/2027_offseason_moves.xlsx` is updated), exports `docs/data/model_data.json`, and publishes automatically to GitHub Pages.
+- **Automated Updates (`modal_pipeline.py` + `scripts/run_update.sh`):** Runs twice daily at 9:00 AM and 5:00 PM Pacific Time (`America/Los_Angeles`) on Modal (no GitHub Actions), scrapes offseason moves, executes the R pipeline, exports `docs/data/model_data.json`, and pushes updates back to `main` so GitHub Pages refreshes automatically.
 
 ## Repository Layout
 ```
 nwsl-predictions/
-├── .github/workflows/update-model.yml   # Automated R run + GitHub Pages refresh
+├── modal_pipeline.py                    # Modal app & twice-daily Pacific Time cron schedule
+├── scripts/
+│   └── run_update.sh                    # Portable pipeline runner (Drive sync, scrape, R model, git push)
 ├── docs/                                # GitHub Pages site root
 │   ├── index.html
 │   ├── styles.css
@@ -45,13 +47,48 @@ nwsl-predictions/
    - **Source:** `Deploy from a branch`
    - **Branch:** `main` · **Folder:** `/docs` → click **Save**.
 3. Your site will be live at `https://<your-username>.github.io/nwsl-predictions/` within ~60 seconds.
-4. *(Optional — Live Google Drive Sync):*
-   - **Depth-Chart Player Statuses (`DEPTH_CHART_URL`):** Share `2027_Projected_Depth_Charts.xlsx` on Google Drive as *"Anyone with the link (Viewer)"* and save its export URL (`https://docs.google.com/spreadsheets/d/15RmRM0F6_N7muFCh8tl6_33DgsJ3dV1O/export?format=xlsx`) as a GitHub Actions secret named `DEPTH_CHART_URL`. Any `role` (`Main Starter`, `Starter`, `Backup`, `SEI / Out`, etc.) or `min_override` edits you make on Drive will automatically sync to the model and live site on every run!
-   - **Offseason Moves (`MOVES_XLSX_URL`):** Share `2027_offseason_moves.xlsx` as *"Anyone with the link (Viewer)"* and save its export URL (`https://docs.google.com/spreadsheets/d/1pdYAXnP3ghaFvERn-5LIz1OdFKLGuSqJ/export?format=xlsx`) as a GitHub Actions secret named `MOVES_XLSX_URL`.
+
+## Automated Updates with Modal (No GitHub Actions)
+1. **Create a free Modal account:** Sign up at [modal.com](https://modal.com) (the Starter plan includes $30/month in free compute credits with no credit card required; twice-daily runs cost well under $0.10/month).
+2. **Create a fine-grained GitHub Personal Access Token (PAT):**
+   - Go to **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens**.
+   - Restrict repository access to `tlarner1/nwsl-predictions` and grant **Repository permissions → Contents: Read and write**.
+3. **Install and authenticate the Modal CLI locally:**
+   ```bash
+   pip install modal
+   modal setup
+   ```
+4. **Create the `nwsl-predictions` Modal Secret:**
+   Save your GitHub PAT along with the optional Google Drive export URLs (`MOVES_XLSX_URL` and `DEPTH_CHART_URL`, shared as *"Anyone with the link (Viewer)"* so edits you make on Drive sync automatically on every run):
+   ```bash
+   modal secret create nwsl-predictions \
+     GITHUB_TOKEN="github_pat_..." \
+     MOVES_XLSX_URL="https://docs.google.com/spreadsheets/d/1pdYAXnP3ghaFvERn-5LIz1OdFKLGuSqJ/export?format=xlsx" \
+     DEPTH_CHART_URL="https://docs.google.com/spreadsheets/d/15RmRM0F6_N7muFCh8tl6_33DgsJ3dV1O/export?format=xlsx"
+   ```
+   *(If you don't want Drive sync, omit `MOVES_XLSX_URL` and `DEPTH_CHART_URL`—the pipeline falls back to the files committed in `model/`.)*
+5. **Test and deploy the schedule:**
+   ```bash
+   # Dry run on Modal (skips git commit/push)
+   modal run modal_pipeline.py --dry-run
+
+   # Live manual run on Modal (commits & pushes changes to main)
+   modal run modal_pipeline.py
+
+   # Activate the twice-daily 9:00 AM & 5:00 PM America/Los_Angeles cron schedule
+   modal deploy modal_pipeline.py
+   ```
+6. **Maintenance:** Each scheduled run performs a fresh `git clone` of `main`, so merging model or scraper PRs into `main` takes effect automatically on the next run. You only need to re-run `modal deploy modal_pipeline.py` if you change the schedule or R/Python dependencies.
 
 ## Running Locally
 ```bash
-# Refresh model outputs + web JSON
+# Run the full pipeline locally without pushing (dry run)
+./scripts/run_update.sh
+
+# Run locally and commit + push updated outputs to main
+./scripts/run_update.sh --push
+
+# Or run individual R steps directly
 Rscript model/nwsl_prediction_model.R --season=2027 --output-dir=outputs_latest
 Rscript model/export_web_json.R --season=2027 --model-dir=outputs_latest \
   --out-json=docs/data/model_data.json --logos-dest=docs/assets/logos
