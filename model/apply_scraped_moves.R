@@ -62,7 +62,7 @@ VALID_POSITIONS <- c("GK", "CB", "FB", "DM", "CM", "AM", "W", "ST")
 VALID_ROLES     <- c("Starter", "Rotation", "Split", "Backup", "SEI")
 
 EXPECTED_COLS <- c(
-  "player_name", "move_type", "from_team", "to_team", "position",
+  "move_date", "player_name", "move_type", "from_team", "to_team", "position",
   "soccerdonna_mv_eur", "transfer_fee_usd", "age", "nt_caps",
   "league_tier", "rookie_tier", "role", "min_override", "notes"
 )
@@ -76,6 +76,39 @@ clean_str <- function(x) {
 clean_num <- function(x) {
   if (is.null(x) || length(x) == 0 || is.na(x)) return(NA_real_)
   suppressWarnings(as.numeric(x))
+}
+
+clean_date <- function(x) {
+  if (is.null(x) || length(x) == 0 || is.na(x)) return(NA_character_)
+  if (inherits(x, "Date")) return(format(x, "%Y-%m-%d"))
+  if (inherits(x, "POSIXt")) return(format(as.Date(x), "%Y-%m-%d"))
+  s <- clean_str(x)
+  if (is.na(s)) return(NA_character_)
+  if (grepl("^\\d+(\\.\\d+)?$", s)) {
+    num <- suppressWarnings(as.numeric(s))
+    if (!is.na(num) && num >= 40000 && num <= 60000) {
+      return(format(as.Date(round(num), origin = "1899-12-30"), "%Y-%m-%d"))
+    }
+  }
+  if (grepl("^\\d{4}-\\d{2}-\\d{2}", s)) {
+    d <- suppressWarnings(as.Date(substr(s, 1, 10), format = "%Y-%m-%d"))
+    if (!is.na(d)) return(format(d, "%Y-%m-%d"))
+  }
+  if (grepl("^\\d{1,2}/\\d{1,2}/\\d{2,4}$", s)) {
+    fmt <- if (nchar(sub(".*/", "", s)) == 2L) "%m/%d/%y" else "%m/%d/%Y"
+    d <- suppressWarnings(as.Date(s, format = fmt))
+    if (!is.na(d)) return(format(d, "%Y-%m-%d"))
+  }
+  NA_character_
+}
+
+extract_date_from_notes <- function(x) {
+  s <- clean_str(x)
+  if (is.na(s)) return(NA_character_)
+  if (grepl("^\\d{4}-\\d{2}-\\d{2}\\s*\\|", s)) {
+    return(clean_date(sub("^(\\d{4}-\\d{2}-\\d{2})\\s*\\|.*$", "\\1", s)))
+  }
+  NA_character_
 }
 
 clean_club <- function(x) {
@@ -183,16 +216,29 @@ write_styled_moves_xlsx <- function(moves_df, guide_df, out_xlsx) {
   addStyle(wb, "Moves", hdr_style, rows = 1, cols = seq_len(ncol(moves_df)), gridExpand = TRUE)
   freezePane(wb, "Moves", firstRow = TRUE)
 
-  col_widths <- c(22, 16, 24, 24, 10, 18, 17, 7, 9, 12, 12, 12, 14, 48)
+  col_widths <- c(13, 22, 16, 24, 24, 10, 18, 17, 7, 9, 12, 12, 12, 14, 48)
   setColWidths(wb, "Moves", cols = seq_len(ncol(moves_df)), widths = col_widths)
 
   # Data validations on Moves rows 2..400
-  dataValidation(wb, "Moves", cols = 2, rows = 2:400, type = "list",
+  col_move <- match("move_type", EXPECTED_COLS)
+  col_pos  <- match("position", EXPECTED_COLS)
+  col_role <- match("role", EXPECTED_COLS)
+  dataValidation(wb, "Moves", cols = col_move, rows = 2:400, type = "list",
                  value = paste0('"', paste(VALID_MOVE_TYPES, collapse = ","), '"'))
-  dataValidation(wb, "Moves", cols = 5, rows = 2:400, type = "list",
+  dataValidation(wb, "Moves", cols = col_pos, rows = 2:400, type = "list",
                  value = paste0('"', paste(VALID_POSITIONS, collapse = ","), '"'))
-  dataValidation(wb, "Moves", cols = 12, rows = 2:400, type = "list",
+  dataValidation(wb, "Moves", cols = col_role, rows = 2:400, type = "list",
                  value = paste0('"', paste(VALID_ROLES, collapse = ","), '"'))
+
+  if (ncol(guide_df) >= 3 && !any(tolower(trimws(as.character(guide_df[[1]]))) == "move_date", na.rm = TRUE)) {
+    guide_row <- tibble(
+      Column = "move_date",
+      Required_For = "Recommended for all rows",
+      Allowed_Values_or_Examples = "ISO date YYYY-MM-DD of official announcement or roster update (e.g., 2026-12-09)"
+    )
+    names(guide_row) <- names(guide_df)[1:3]
+    guide_df <- bind_rows(guide_row, guide_df)
+  }
 
   # Write Guide
   writeData(wb, "Guide", guide_df, startRow = 1, startCol = 1, keepNA = FALSE)
@@ -226,7 +272,7 @@ main <- function() {
   existing_raw <- read_excel(xlsx_path, sheet = "Moves", col_types = "text")
   guide_df     <- read_excel(xlsx_path, sheet = "Guide")
 
-  # Ensure all 14 expected columns exist with proper types
+  # Ensure all expected columns exist with proper types
   for (col in EXPECTED_COLS) {
     if (!(col %in% names(existing_raw))) existing_raw[[col]] <- NA_character_
   }
@@ -247,7 +293,8 @@ main <- function() {
       rookie_tier        = suppressWarnings(as.integer(rookie_tier)),
       role               = map_chr(role, clean_str),
       min_override       = suppressWarnings(as.numeric(min_override)),
-      notes              = map_chr(notes, clean_str)
+      notes              = map_chr(notes, clean_str),
+      move_date          = coalesce(map_chr(move_date, clean_date), map_chr(notes, extract_date_from_notes))
     )
 
   # Load ASA lookup for exact spelling + position verification
@@ -342,6 +389,7 @@ main <- function() {
     if (!is.na(role_val) && !(role_val %in% VALID_ROLES)) role_val <- NA_character_
     min_ovr  <- clean_num(item$min_override)
     notes_v  <- clean_str(item$notes)
+    move_dt  <- coalesce(clean_date(item$move_date), extract_date_from_notes(notes_v))
 
     ex_keys <- normalize_player_key(existing$player_name)
 
@@ -364,6 +412,7 @@ main <- function() {
         idx <- dep_idx[1]
         existing$move_type[idx] <- "NWSL_TRANSFER"
         existing$to_team[idx]   <- t_team
+        existing$move_date[idx] <- coalesce(move_dt, existing$move_date[idx])
         if (is.na(existing$position[idx])) existing$position[idx] <- pos
         if (!is.na(notes_v)) existing$notes[idx] <- notes_v
         upgraded_log <- c(upgraded_log, sprintf("%s: upgraded DEPARTURE (%s) -> NWSL_TRANSFER (%s -> %s)", pname, f_team, f_team, t_team))
@@ -382,6 +431,7 @@ main <- function() {
 
     # Append new row
     new_row <- tibble(
+      move_date          = move_dt,
       player_name        = pname,
       move_type          = mtype,
       from_team          = f_team,

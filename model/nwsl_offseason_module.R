@@ -821,6 +821,58 @@ read_depth_chart_overrides <- function(path) {
     )
 }
 
+normalize_move_date <- function(date_vec, notes_vec = NULL) {
+  n <- length(date_vec)
+  if (n == 0L) return(character(0))
+
+  parse_one <- function(val) {
+    if (is.null(val) || length(val) == 0L || is.na(val)) return(NA_character_)
+    if (inherits(val, "Date")) return(format(val, "%Y-%m-%d"))
+    if (inherits(val, "POSIXt")) return(format(as.Date(val), "%Y-%m-%d"))
+    if (is.numeric(val)) {
+      if (val >= 40000 && val <= 60000) {
+        return(format(as.Date(round(val), origin = "1899-12-30"), "%Y-%m-%d"))
+      }
+      return(NA_character_)
+    }
+    s <- trimws(as.character(val))
+    if (!nzchar(s) || tolower(s) %in% c("na", "nan", "null", "none")) return(NA_character_)
+    if (grepl("^\\d+(\\.\\d+)?$", s)) {
+      num <- suppressWarnings(as.numeric(s))
+      if (!is.na(num) && num >= 40000 && num <= 60000) {
+        return(format(as.Date(round(num), origin = "1899-12-30"), "%Y-%m-%d"))
+      }
+    }
+    if (grepl("^\\d{4}-\\d{2}-\\d{2}", s)) {
+      d <- suppressWarnings(as.Date(substr(s, 1, 10), format = "%Y-%m-%d"))
+      if (!is.na(d)) return(format(d, "%Y-%m-%d"))
+    }
+    if (grepl("^\\d{1,2}/\\d{1,2}/\\d{2,4}$", s)) {
+      fmt <- if (nchar(sub(".*/", "", s)) == 2L) "%m/%d/%y" else "%m/%d/%Y"
+      d <- suppressWarnings(as.Date(s, format = fmt))
+      if (!is.na(d)) return(format(d, "%Y-%m-%d"))
+    }
+    NA_character_
+  }
+
+  out <- vapply(seq_len(n), function(i) parse_one(date_vec[i]), character(1))
+
+  if (!is.null(notes_vec) && length(notes_vec) == n) {
+    miss <- is.na(out)
+    if (any(miss)) {
+      notes_chr <- trimws(as.character(notes_vec[miss]))
+      has_pref  <- !is.na(notes_chr) & grepl("^\\d{4}-\\d{2}-\\d{2}\\s*\\|", notes_chr)
+      if (any(has_pref)) {
+        cand      <- sub("^(\\d{4}-\\d{2}-\\d{2})\\s*\\|.*$", "\\1", notes_chr[has_pref])
+        d_cand    <- suppressWarnings(as.Date(cand, format = "%Y-%m-%d"))
+        valid_idx <- which(miss)[has_pref][!is.na(d_cand)]
+        out[valid_idx] <- format(d_cand[!is.na(d_cand)], "%Y-%m-%d")
+      }
+    }
+  }
+  out
+}
+
 compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, moves_df = NULL,
                                                      sd_df = NULL, params = OFFSEASON_DEFAULTS,
                                                      depth_chart_overrides_df = NULL) {
@@ -874,8 +926,12 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
   applied_log  <- tibble()
 
   if (!is.null(moves_df) && nrow(moves_df) > 0) {
+    if (!("move_date" %in% names(moves_df))) moves_df$move_date <- NA_character_
+    raw_notes_vec <- if ("notes" %in% names(moves_df)) moves_df$notes else NULL
+
     moves <- moves_df |>
       mutate(
+        move_date  = normalize_move_date(move_date, raw_notes_vec),
         player_key = normalize_player_key(player_name),
         move_type  = toupper(trimws(as.character(move_type))),
         from_team  = if_else(is.na(from_team) | !nzchar(trimws(as.character(from_team))), NA_character_, standardize_club_name(from_team)),
@@ -993,7 +1049,7 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
         player_ratings |> select(player_key, asa_pos = position, asa_rating_g96 = rating_g96, asa_last_min = last_season_min),
         by = "player_key"
       ) |>
-      select(player_name, move_type, from_team, to_team, position, asa_pos, asa_last_min, asa_rating_g96,
+      select(any_of("move_date"), player_name, move_type, from_team, to_team, position, asa_pos, asa_last_min, asa_rating_g96,
              any_of(c("soccerdonna_mv_eur", "transfer_fee_usd", "rookie_tier", "role", "min_override", "notes")))
   }
 

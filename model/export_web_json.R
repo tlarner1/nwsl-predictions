@@ -53,6 +53,58 @@ round_num <- function(x, d = 4) {
   if (is.numeric(x)) round(x, d) else x
 }
 
+normalize_move_date <- function(date_vec, notes_vec = NULL) {
+  n <- length(date_vec)
+  if (n == 0L) return(character(0))
+
+  parse_one <- function(val) {
+    if (is.null(val) || length(val) == 0L || is.na(val)) return(NA_character_)
+    if (inherits(val, "Date")) return(format(val, "%Y-%m-%d"))
+    if (inherits(val, "POSIXt")) return(format(as.Date(val), "%Y-%m-%d"))
+    if (is.numeric(val)) {
+      if (val >= 40000 && val <= 60000) {
+        return(format(as.Date(round(val), origin = "1899-12-30"), "%Y-%m-%d"))
+      }
+      return(NA_character_)
+    }
+    s <- trimws(as.character(val))
+    if (!nzchar(s) || tolower(s) %in% c("na", "nan", "null", "none")) return(NA_character_)
+    if (grepl("^\\d+(\\.\\d+)?$", s)) {
+      num <- suppressWarnings(as.numeric(s))
+      if (!is.na(num) && num >= 40000 && num <= 60000) {
+        return(format(as.Date(round(num), origin = "1899-12-30"), "%Y-%m-%d"))
+      }
+    }
+    if (grepl("^\\d{4}-\\d{2}-\\d{2}", s)) {
+      d <- suppressWarnings(as.Date(substr(s, 1, 10), format = "%Y-%m-%d"))
+      if (!is.na(d)) return(format(d, "%Y-%m-%d"))
+    }
+    if (grepl("^\\d{1,2}/\\d{1,2}/\\d{2,4}$", s)) {
+      fmt <- if (nchar(sub(".*/", "", s)) == 2L) "%m/%d/%y" else "%m/%d/%Y"
+      d <- suppressWarnings(as.Date(s, format = fmt))
+      if (!is.na(d)) return(format(d, "%Y-%m-%d"))
+    }
+    NA_character_
+  }
+
+  out <- vapply(seq_len(n), function(i) parse_one(date_vec[i]), character(1))
+
+  if (!is.null(notes_vec) && length(notes_vec) == n) {
+    miss <- is.na(out)
+    if (any(miss)) {
+      notes_chr <- trimws(as.character(notes_vec[miss]))
+      has_pref  <- !is.na(notes_chr) & grepl("^\\d{4}-\\d{2}-\\d{2}\\s*\\|", notes_chr)
+      if (any(has_pref)) {
+        cand      <- sub("^(\\d{4}-\\d{2}-\\d{2})\\s*\\|.*$", "\\1", notes_chr[has_pref])
+        d_cand    <- suppressWarnings(as.Date(cand, format = "%Y-%m-%d"))
+        valid_idx <- which(miss)[has_pref][!is.na(d_cand)]
+        out[valid_idx] <- format(d_cand[!is.na(d_cand)], "%Y-%m-%d")
+      }
+    }
+  }
+  out
+}
+
 build_season_bundle <- function(season, dir_path) {
   elo_file  <- file.path(dir_path, sprintf("Current %d Elo Ratings.xlsx", season))
   pre_file  <- latest_matching_file(dir_path, sprintf("^%d_NWSL_Preseason_Rankings_\\d{4}-\\d{2}-\\d{2}\\.xlsx$", season))
@@ -227,11 +279,17 @@ build_season_bundle <- function(season, dir_path) {
       }
     }
     if ("Applied_Moves" %in% sh) {
-      moves_list <- read_excel(dc_file, sheet = "Applied_Moves") |>
-        mutate(
-          asa_last_min   = round(suppressWarnings(as.numeric(asa_last_min)), 0),
-          asa_rating_g96 = round(suppressWarnings(as.numeric(asa_rating_g96)), 4)
-        )
+      raw_moves <- read_excel(dc_file, sheet = "Applied_Moves")
+      if ("player_name" %in% names(raw_moves) && nrow(raw_moves) > 0) {
+        if (!("move_date" %in% names(raw_moves))) raw_moves$move_date <- NA_character_
+        if (!("notes" %in% names(raw_moves)))     raw_moves$notes     <- NA_character_
+        moves_list <- raw_moves |>
+          mutate(
+            move_date      = normalize_move_date(move_date, notes),
+            asa_last_min   = round(suppressWarnings(as.numeric(asa_last_min)), 0),
+            asa_rating_g96 = round(suppressWarnings(as.numeric(asa_rating_g96)), 4)
+          )
+      }
     }
   }
 

@@ -9,6 +9,7 @@ Usage:
 """
 import argparse
 import csv
+import datetime as dt
 import json
 import re
 import sys
@@ -92,11 +93,11 @@ POS_MAP = {
 VALID_ROLES = ["Starter", "Rotation", "Split", "Backup", "SEI"]
 
 EXPECTED_COLS = [
-    "player_name", "move_type", "from_team", "to_team", "position",
+    "move_date", "player_name", "move_type", "from_team", "to_team", "position",
     "soccerdonna_mv_eur", "transfer_fee_usd", "age", "nt_caps",
     "league_tier", "rookie_tier", "role", "min_override", "notes",
 ]
-COL_WIDTHS = [22, 16, 24, 24, 10, 18, 17, 7, 9, 12, 12, 12, 14, 48]
+COL_WIDTHS = [13, 22, 16, 24, 24, 10, 18, 17, 7, 9, 12, 12, 12, 14, 48]
 
 
 def norm_key(name: str) -> str:
@@ -121,6 +122,58 @@ def clean_num(val, as_int=False):
         return int(round(num)) if as_int else num
     except (ValueError, TypeError):
         return None
+
+
+def clean_date(val):
+    if val is None or val == "":
+        return None
+    if isinstance(val, dt.datetime):
+        return val.date().isoformat()
+    if isinstance(val, dt.date):
+        return val.isoformat()
+    if isinstance(val, (int, float)):
+        num = float(val)
+        if 40000 <= num <= 60000:
+            return (dt.date(1899, 12, 30) + dt.timedelta(days=int(round(num)))).isoformat()
+        return None
+    s = clean_str(val)
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        num = float(s)
+        if 40000 <= num <= 60000:
+            return (dt.date(1899, 12, 30) + dt.timedelta(days=int(round(num)))).isoformat()
+    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)", s)
+    if m_iso:
+        try:
+            return dt.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))).isoformat()
+        except ValueError:
+            return None
+    m_us = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})$", s)
+    if m_us:
+        mo, d, y = int(m_us.group(1)), int(m_us.group(2)), int(m_us.group(3))
+        if y < 100:
+            y += 2000
+        try:
+            return dt.date(y, mo, d).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
+def extract_date_from_notes(notes):
+    s = clean_str(notes)
+    if not s:
+        return None
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})\s*\|", s)
+    return clean_date(m.group(1)) if m else None
+
+
+def replace_leading_note_date(notes, new_date):
+    s = clean_str(notes)
+    if not s or not new_date:
+        return s
+    return re.sub(r"^\d{4}-\d{2}-\d{2}(\s*\|)", rf"{new_date}\1", s, count=1)
 
 
 def clean_club(val):
@@ -162,6 +215,7 @@ def read_existing_workbook(path):
     m_iter = ws_m.iter_rows(values_only=True)
     headers = [clean_str(h) for h in next(m_iter, [])]
     col_idx = {h: i for i, h in enumerate(headers) if h}
+    has_move_date_col = "move_date" in col_idx
     rows = []
     for raw in m_iter:
         if not raw:
@@ -174,6 +228,12 @@ def read_existing_workbook(path):
         for col in EXPECTED_COLS:
             ci = col_idx.get(col)
             row[col] = raw[ci] if (ci is not None and ci < len(raw)) else None
+        raw_md = clean_date(row.get("move_date"))
+        notes_v = clean_str(row["notes"])
+        note_md = extract_date_from_notes(notes_v)
+        row["move_date"] = raw_md or note_md
+        if has_move_date_col and not raw_md and note_md:
+            row["_date_backfilled"] = True
         row["player_name"] = pname
         row["move_type"] = (clean_str(row["move_type"]) or "").upper()
         row["from_team"] = clean_club(row["from_team"])
@@ -187,7 +247,7 @@ def read_existing_workbook(path):
         row["rookie_tier"] = clean_num(row["rookie_tier"], as_int=True)
         row["role"] = clean_str(row["role"])
         row["min_override"] = clean_num(row["min_override"])
-        row["notes"] = clean_str(row["notes"])
+        row["notes"] = notes_v
         rows.append(row)
 
     guide_rows = []
@@ -200,7 +260,7 @@ def read_existing_workbook(path):
     wb_ro.close()
     if len(rows) == 0:
         raise RuntimeError(f"Safety abort: parsed 0 existing rows from {path} (expected existing moves).")
-    return rows, guide_rows
+    return rows, guide_rows, has_move_date_col
 
 
 def write_clean_workbook(out_path, rows, guide_rows):
@@ -233,12 +293,24 @@ def write_clean_workbook(out_path, rows, guide_rows):
     ws.add_data_validation(dv_move)
     ws.add_data_validation(dv_pos)
     ws.add_data_validation(dv_role)
-    dv_move.add("B2:B400")
-    dv_pos.add("E2:E400")
-    dv_role.add("L2:L400")
+    col_move = openpyxl.utils.get_column_letter(EXPECTED_COLS.index("move_type") + 1)
+    col_pos = openpyxl.utils.get_column_letter(EXPECTED_COLS.index("position") + 1)
+    col_role = openpyxl.utils.get_column_letter(EXPECTED_COLS.index("role") + 1)
+    dv_move.add(f"{col_move}2:{col_move}400")
+    dv_pos.add(f"{col_pos}2:{col_pos}400")
+    dv_role.add(f"{col_role}2:{col_role}400")
+
+    guide_rows_out = [list(r) for r in guide_rows]
+    has_guide_date = any(len(r) > 0 and str(r[0] or "").strip().lower() == "move_date" for r in guide_rows_out)
+    if guide_rows_out and not has_guide_date:
+        guide_rows_out.insert(1, [
+            "move_date",
+            "Recommended for all rows",
+            "ISO date YYYY-MM-DD of official announcement or roster update (e.g., 2026-12-09)",
+        ])
 
     ws_g = wb.create_sheet("Guide")
-    for r_i, g_row in enumerate(guide_rows, start=1):
+    for r_i, g_row in enumerate(guide_rows_out, start=1):
         for c_i, val in enumerate(g_row, start=1):
             cell = ws_g.cell(r_i, c_i, val)
             if r_i == 1:
@@ -259,10 +331,30 @@ def main():
     ap.add_argument("--json", required=True)
     ap.add_argument("--asa", default=None)
     ap.add_argument("--csv", default=None)
+    ap.add_argument("--prev-xlsx", default=None, help="Prior committed workbook used to preserve move_date across Drive syncs")
     args = ap.parse_args()
 
-    existing, guide_rows = read_existing_workbook(args.xlsx)
+    existing, guide_rows, has_move_date_col = read_existing_workbook(args.xlsx)
     asa_lkp = load_asa_lookup(args.asa)
+
+    prev_dates = {}
+    if args.prev_xlsx and Path(args.prev_xlsx).exists():
+        prev_rows, _, _ = read_existing_workbook(args.prev_xlsx)
+        for pr in prev_rows:
+            pr.pop("_date_backfilled", None)
+            if pr.get("move_date"):
+                pk_prev = (norm_key(pr["player_name"]), pr["move_type"], pr["from_team"], pr["to_team"])
+                prev_dates[pk_prev] = pr["move_date"]
+
+    dates_backfilled = 0
+    for r in existing:
+        if r.pop("_date_backfilled", False):
+            dates_backfilled += 1
+        if not r.get("move_date"):
+            pk_r = (norm_key(r["player_name"]), r["move_type"], r["from_team"], r["to_team"])
+            if pk_r in prev_dates:
+                r["move_date"] = prev_dates[pk_r]
+                dates_backfilled += 1
 
     with open(args.json, encoding="utf-8") as f:
         candidates = json.load(f)
@@ -321,13 +413,28 @@ def main():
             role_v = None
         notes_v = clean_str(item.get("notes"))
 
+        cand_date = clean_date(item.get("move_date")) or extract_date_from_notes(notes_v)
+        cand_inferred = bool(item.get("date_inferred", False))
+        prev_date = prev_dates.get((pkey, mtype, f_team, t_team))
+        if cand_inferred and prev_date:
+            resolved_date = prev_date
+            notes_v = replace_leading_note_date(notes_v, prev_date)
+        else:
+            resolved_date = cand_date or prev_date
+
         # Exact duplicate check
-        dup = any(
-            norm_key(r["player_name"]) == pkey and r["move_type"] == mtype
-            and r["from_team"] == f_team and r["to_team"] == t_team
-            for r in existing
+        dup_row = next(
+            (
+                r for r in existing
+                if norm_key(r["player_name"]) == pkey and r["move_type"] == mtype
+                and r["from_team"] == f_team and r["to_team"] == t_team
+            ),
+            None,
         )
-        if dup:
+        if dup_row is not None:
+            if not dup_row.get("move_date") and resolved_date:
+                dup_row["move_date"] = resolved_date
+                dates_backfilled += 1
             skipped.append(f"{pname} ({mtype} {f_team or '-'} -> {t_team or '-'}): already present")
             continue
 
@@ -360,6 +467,7 @@ def main():
                         break
                     r["move_type"] = "NWSL_TRANSFER"
                     r["to_team"] = t_team
+                    r["move_date"] = resolved_date or r.get("move_date")
                     if not r["position"]:
                         r["position"] = pos
                     if notes_v:
@@ -377,6 +485,7 @@ def main():
                 continue
 
         existing.append({
+            "move_date": resolved_date,
             "player_name": pname,
             "move_type": mtype,
             "from_team": f_team,
@@ -395,7 +504,7 @@ def main():
         added.append(f"{pname} ({mtype} | {f_team or '-'} -> {t_team or '-'} | {pos})")
 
     n_changes = len(added) + len(upgraded) + len(removed)
-    if n_changes > 0:
+    if n_changes > 0 or dates_backfilled > 0 or not has_move_date_col:
         existing.sort(key=lambda r: (
             MOVE_SORT_ORDER.get(r["move_type"], 99),
             r["to_team"] or r["from_team"] or "",
@@ -409,7 +518,11 @@ def main():
                 for r in existing:
                     w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in EXPECTED_COLS})
 
-    print(f"CHANGES={n_changes} | ADDED={len(added)} | UPGRADED={len(upgraded)} | REMOVED={len(removed)} | SKIPPED={len(skipped)} | REJECTED={len(rejected)} | TOTAL_ROWS={len(existing)}")
+    print(
+        f"CHANGES={n_changes} | ADDED={len(added)} | UPGRADED={len(upgraded)} | "
+        f"REMOVED={len(removed)} | DATES_BACKFILLED={dates_backfilled} | "
+        f"SKIPPED={len(skipped)} | REJECTED={len(rejected)} | TOTAL_ROWS={len(existing)}"
+    )
     if added:
         print("\n--- ADDED ---\n" + "\n".join(f"  + {x}" for x in added))
     if upgraded:

@@ -13,8 +13,11 @@
     sortCol: null,
     sortDir: "desc",
     movesFilter: { q: "", club: "ALL", type: "ALL" },
+    movesSortCol: "move_date",
+    movesSortDir: "desc",
     drawerClub: null,
     drawerPosGroup: "ALL",
+    drawerMovesSort: "date_desc",
   };
 
   /* ---------- Formatting & Color Helpers ---------- */
@@ -51,6 +54,38 @@
       timeZone: "UTC",
     });
   };
+
+  const fmtShortDate = (iso) => {
+    if (!iso) return "—";
+    const parts = String(iso).split("-").map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return iso;
+    const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+    return dt.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  };
+
+  const isValidIsoDate = (iso) => {
+    const [y, mo, d] = iso.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  };
+
+  const extractMoveDate = (m) => {
+    if (!m) return "";
+    const raw = String(m.move_date ?? "").trim();
+    const rawMatch = raw.match(/^(\d{4}-\d{2}-\d{2})(?:$|T|\s)/);
+    if (rawMatch && isValidIsoDate(rawMatch[1])) return rawMatch[1];
+    const noteMatch = String(m.notes ?? "").trim().match(/^(\d{4}-\d{2}-\d{2})\s*\|/);
+    if (noteMatch && isValidIsoDate(noteMatch[1])) return noteMatch[1];
+    return "";
+  };
+
+  const stripNoteDatePrefix = (notes) =>
+    String(notes ?? "").replace(/^\s*\d{4}-\d{2}-\d{2}\s*\|\s*/, "");
 
   const fmtUtcRaw = (isoUtc) =>
     isoUtc ? String(isoUtc).replace("T", " ").replace("Z", " UTC") : "";
@@ -278,13 +313,19 @@
       renderSimulatorOutput();
     });
 
-    // Moves filters
+    // Moves filters & sorting
     document.getElementById("moves-search").addEventListener("input", (e) => {
       state.movesFilter.q = e.target.value.trim().toLowerCase();
       renderMovesTable();
     });
     document.getElementById("moves-club-filter").addEventListener("change", (e) => {
       state.movesFilter.club = e.target.value;
+      renderMovesTable();
+    });
+    document.getElementById("moves-sort-select").addEventListener("change", (e) => {
+      const [col, dir] = String(e.target.value || "move_date:desc").split(":");
+      state.movesSortCol = col || "move_date";
+      state.movesSortDir = dir === "asc" ? "asc" : "desc";
       renderMovesTable();
     });
   }
@@ -344,7 +385,12 @@
       const biggestGain = [...teams].sort((a, b) => (b.roster_adj ?? 0) - (a.roster_adj ?? 0))[0];
       const avgAligned = teams.reduce((acc, t) => acc + (t.continuity_pct ?? 0), 0) / teams.length;
       const avgRaw = teams.reduce((acc, t) => acc + (t.raw_continuity_pct ?? t.continuity_pct ?? 0), 0) / teams.length;
-      const moveCount = (bundle.moves || []).length;
+      const movesList = bundle.moves || [];
+      const moveCount = movesList.length;
+      const latestMoveDate = movesList.reduce((best, m) => {
+        const d = extractMoveDate(m);
+        return d && d > best ? d : best;
+      }, "");
 
       tiles = [
         {
@@ -366,7 +412,9 @@
         {
           label: "Offseason Moves",
           value: `<span class="mono">${moveCount}</span>`,
-          sub: "Transfers, signings, departures &amp; injuries",
+          sub: latestMoveDate
+            ? `Latest: <span class="mono">${esc(fmtShortDate(latestMoveDate))}</span> · transfers &amp; departures`
+            : "Transfers, signings, departures &amp; injuries",
         },
       ];
     } else if (bundle.mode === "regular_season") {
@@ -1008,6 +1056,89 @@
 
   /* ---------- View 4: Offseason Moves Tracker ---------- */
 
+  const MOVE_TYPE_ORDER = {
+    NWSL_TRANSFER: 0,
+    INTL_TRANSFER: 1,
+    COLLEGE: 2,
+    SEI_RETURN: 3,
+    LOAN_IN: 4,
+    ROLE_OVERRIDE: 5,
+    LOAN_OUT: 6,
+    SEI_OUT: 7,
+    DEPARTURE: 8,
+  };
+
+  const MOVES_TABLE_COLS = [
+    { key: "move_date", label: "Date", align: "left", defaultDir: "desc", tip: "Date of official announcement or roster update" },
+    { key: "player_name", label: "Player", align: "left", defaultDir: "asc" },
+    { key: "move_type", label: "Move", align: "left", defaultDir: "asc" },
+    { key: "from_team", label: "From", align: "left", defaultDir: "asc" },
+    { key: "to_team", label: "To", align: "left", defaultDir: "asc" },
+    { key: "position", label: "Pos", align: "right", defaultDir: "asc" },
+    { key: "asa_last_min", label: "2026 Min", align: "right", defaultDir: "desc" },
+    { key: "asa_rating_g96", label: "g+/96", align: "right", defaultDir: "desc", tip: "Goals Added per 96 minutes (0.000 = league average)" },
+    { key: null, label: "Notes", align: "left" },
+  ];
+
+  function getMoveSortValue(m, col) {
+    if (col === "move_date") return extractMoveDate(m);
+    if (col === "move_type") return MOVE_TYPE_ORDER[m.move_type] ?? (m.move_type ? 99 : null);
+    if (col === "position") return (m.position || m.asa_pos || "").trim();
+    if (col === "asa_last_min" || col === "asa_rating_g96") {
+      const v = m[col];
+      return v == null || v === "" || Number.isNaN(Number(v)) ? null : Number(v);
+    }
+    return String(m[col] ?? "").trim();
+  }
+
+  function isMissingMoveVal(val) {
+    return val == null || val === "" || (typeof val === "number" && Number.isNaN(val));
+  }
+
+  function sortMoves(list, col, dir = "desc") {
+    const mult = dir === "asc" ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const av = getMoveSortValue(a, col);
+      const bv = getMoveSortValue(b, col);
+      const aMiss = isMissingMoveVal(av);
+      const bMiss = isMissingMoveVal(bv);
+      if (aMiss !== bMiss) return aMiss ? 1 : -1;
+
+      let cmp = 0;
+      if (!aMiss && !bMiss) {
+        if (typeof av === "number" && typeof bv === "number") {
+          cmp = (av - bv) * mult;
+        } else {
+          cmp = String(av).localeCompare(String(bv)) * mult;
+        }
+      }
+      if (cmp !== 0) return cmp;
+
+      const da = extractMoveDate(a);
+      const db = extractMoveDate(b);
+      if (da !== db) {
+        if (!da) return 1;
+        if (!db) return -1;
+        return db.localeCompare(da);
+      }
+      if (col === "move_date") {
+        const ta = MOVE_TYPE_ORDER[a.move_type] ?? 99;
+        const tb = MOVE_TYPE_ORDER[b.move_type] ?? 99;
+        if (ta !== tb) return ta - tb;
+        const ca = a.to_team || a.from_team || "";
+        const cb = b.to_team || b.from_team || "";
+        const cc = ca.localeCompare(cb);
+        if (cc !== 0) return cc;
+      } else if (col === "move_type") {
+        const ca = a.to_team || a.from_team || "";
+        const cb = b.to_team || b.from_team || "";
+        const cc = ca.localeCompare(cb);
+        if (cc !== 0) return cc;
+      }
+      return String(a.player_name || "").localeCompare(String(b.player_name || ""));
+    });
+  }
+
   function moveBadge(mtype) {
     const map = {
       NWSL_TRANSFER: ["NWSL Transfer", "badge-transfer"],
@@ -1062,6 +1193,55 @@
     const moves = primaryMovesBundle().moves || [];
     const { q, club, type } = state.movesFilter;
 
+    const sortSel = document.getElementById("moves-sort-select");
+    if (sortSel) {
+      sortSel.querySelectorAll('option[data-custom="1"]').forEach((opt) => opt.remove());
+      const val = `${state.movesSortCol}:${state.movesSortDir}`;
+      if ([...sortSel.options].some((o) => o.value === val)) {
+        sortSel.value = val;
+      } else {
+        const colMeta = MOVES_TABLE_COLS.find((c) => c.key === state.movesSortCol);
+        const dirLbl = state.movesSortDir === "asc" ? "A–Z / Low–High" : "High–Low / Z–A";
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.dataset.custom = "1";
+        opt.textContent = `Sort: ${colMeta ? colMeta.label : state.movesSortCol} (${dirLbl})`;
+        sortSel.appendChild(opt);
+        sortSel.value = val;
+      }
+    }
+
+    const thead = document.getElementById("moves-thead");
+    thead.innerHTML = `<tr>${MOVES_TABLE_COLS.map((c) => {
+      if (!c.key) {
+        const cls = c.align === "left" ? "col-left" : "";
+        return `<th class="${cls}">${esc(c.label)}</th>`;
+      }
+      const isSorted = c.key === state.movesSortCol;
+      const arrow = isSorted ? (state.movesSortDir === "asc" ? "&#9650;" : "&#9660;") : "&#8597;";
+      const cls = [
+        "sortable",
+        c.align === "left" ? "col-left" : "",
+        isSorted ? "sorted" : "",
+      ].filter(Boolean).join(" ");
+      const tipAttr = c.tip ? ` title="${esc(c.tip)}"` : "";
+      return `<th class="${cls}" data-col="${c.key}"${tipAttr}>${esc(c.label)}<span class="sort-ind">${arrow}</span></th>`;
+    }).join("")}</tr>`;
+
+    thead.querySelectorAll("th.sortable").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.col;
+        if (state.movesSortCol === key) {
+          state.movesSortDir = state.movesSortDir === "desc" ? "asc" : "desc";
+        } else {
+          const def = MOVES_TABLE_COLS.find((c) => c.key === key)?.defaultDir || "desc";
+          state.movesSortCol = key;
+          state.movesSortDir = def;
+        }
+        renderMovesTable();
+      });
+    });
+
     const filtered = moves.filter((m) => {
       if (club !== "ALL" && m.from_team !== club && m.to_team !== club) return false;
       if (type === "LOAN") {
@@ -1070,26 +1250,38 @@
         return false;
       }
       if (q) {
-        const hay = `${m.player_name || ""} ${m.from_team || ""} ${m.to_team || ""} ${m.notes || ""}`.toLowerCase();
+        const isoD = extractMoveDate(m);
+        const hay = `${isoD} ${fmtShortDate(isoD)} ${m.player_name || ""} ${m.from_team || ""} ${m.to_team || ""} ${m.notes || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
 
-    document.getElementById("moves-shown-count").textContent = `${filtered.length} of ${moves.length} moves`;
+    const latestMoveDate = moves.reduce((best, m) => {
+      const d = extractMoveDate(m);
+      return d && d > best ? d : best;
+    }, "");
+
+    document.getElementById("moves-shown-count").textContent =
+      `${filtered.length} of ${moves.length} moves${latestMoveDate ? ` · Latest ${fmtShortDate(latestMoveDate)}` : ""}`;
 
     const tbody = document.getElementById("moves-tbody");
     if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="col-left" style="padding:24px;color:var(--ink-muted);">No tracked moves match the current filters.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="col-left" style="padding:24px;color:var(--ink-muted);">No tracked moves match the current filters.</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = filtered
+    const sorted = sortMoves(filtered, state.movesSortCol, state.movesSortDir);
+
+    tbody.innerHTML = sorted
       .map((m) => {
+        const isoDate = extractMoveDate(m);
+        const cleanNotes = stripNoteDatePrefix(m.notes);
         const g96 = m.asa_rating_g96;
         const gCls = g96 > 0.01 ? "delta-pos" : g96 < -0.01 ? "delta-neg" : "delta-flat";
         return `
           <tr>
+            <td class="col-left mono move-date-cell" title="${esc(isoDate || "Date not recorded")}">${esc(fmtShortDate(isoDate))}</td>
             <td class="col-left" style="font-weight:600">${esc(m.player_name)}</td>
             <td class="col-left">${moveBadge(m.move_type)}</td>
             <td class="col-left">${esc(m.from_team || "—")}</td>
@@ -1097,7 +1289,7 @@
             <td><span class="badge badge-pos">${esc(m.position || m.asa_pos || "—")}</span></td>
             <td class="mono">${m.asa_last_min != null ? fmtInt(m.asa_last_min) : "—"}</td>
             <td class="mono ${gCls}">${g96 != null ? fmtNum(g96, 3, true) : "—"}</td>
-            <td class="col-left notes-cell">${esc(m.notes || "")}</td>
+            <td class="col-left notes-cell">${esc(cleanNotes)}</td>
           </tr>`;
       })
       .join("");
@@ -1191,9 +1383,16 @@
 
   function renderDrawerBody(bundle, club) {
     const dc = (bundle.depth_charts && bundle.depth_charts[club.team]) || [];
-    const clubMoves = (bundle.moves || []).filter(
+    const rawClubMoves = (bundle.moves || []).filter(
       (m) => m.from_team === club.team || m.to_team === club.team
     );
+    const [dSortCol, dSortDir] =
+      state.drawerMovesSort === "date_asc"
+        ? ["move_date", "asc"]
+        : state.drawerMovesSort === "type"
+        ? ["move_type", "asc"]
+        : ["move_date", "desc"];
+    const clubMoves = sortMoves(rawClubMoves, dSortCol, dSortDir);
 
     const groups = ["ALL", "GK", "CB", "FB", "MID", "FWD"];
     const filteredDc = state.drawerPosGroup === "ALL" ? dc : dc.filter((p) => p.pos_group === state.drawerPosGroup);
@@ -1241,21 +1440,34 @@
       })
       .join("");
 
+    const drawerSortHtml = clubMoves.length > 1
+      ? `<div class="drawer-sort-group" role="group" aria-label="Sort club offseason moves">
+           <button type="button" class="drawer-sort-btn ${state.drawerMovesSort === "date_desc" ? "active" : ""}" data-dsort="date_desc">Newest</button>
+           <button type="button" class="drawer-sort-btn ${state.drawerMovesSort === "date_asc" ? "active" : ""}" data-dsort="date_asc">Oldest</button>
+           <button type="button" class="drawer-sort-btn ${state.drawerMovesSort === "type" ? "active" : ""}" data-dsort="type">Type</button>
+         </div>`
+      : `<span>${clubMoves.length} total</span>`;
+
     const movesHtml = clubMoves.length
       ? `<div class="drawer-moves-list">${clubMoves
-          .map(
-            (m) => `
+          .map((m) => {
+            const isoDate = extractMoveDate(m);
+            const cleanNotes = stripNoteDatePrefix(m.notes);
+            return `
           <div class="drawer-move-item">
             <div class="drawer-move-top">
               <span>${esc(m.player_name)} <span class="badge badge-pos">${esc(m.position || m.asa_pos || "")}</span></span>
-              ${moveBadge(m.move_type)}
+              <span class="drawer-move-badges">
+                ${isoDate ? `<span class="drawer-move-date mono" title="${esc(isoDate)}">${esc(fmtShortDate(isoDate))}</span>` : ""}
+                ${moveBadge(m.move_type)}
+              </span>
             </div>
             <div class="drawer-move-note">
-              ${m.from_team && m.to_team ? `${esc(m.from_team)} &rarr; ${esc(m.to_team)} · ` : ""}
-              ${esc(m.notes || "")}
+              ${m.from_team && m.to_team ? `${esc(m.from_team)} &rarr; ${esc(m.to_team)}${cleanNotes ? " · " : ""}` : ""}
+              ${esc(cleanNotes)}
             </div>
-          </div>`
-          )
+          </div>`;
+          })
           .join("")}</div>`
       : `<p style="font-size:0.84rem;color:var(--ink-muted)">No offseason moves recorded yet for ${esc(club.team)}.</p>`;
 
@@ -1283,8 +1495,8 @@
         </table>
       </div>
       <div class="drawer-section-title">
-        <span>Offseason Moves</span>
-        <span>${clubMoves.length} total</span>
+        <span>Offseason Moves (${clubMoves.length})</span>
+        ${drawerSortHtml}
       </div>
       ${movesHtml}
     `;
@@ -1292,6 +1504,13 @@
     body.querySelectorAll(".pos-pills .filter-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.drawerPosGroup = btn.dataset.pg;
+        renderDrawerBody(bundle, club);
+      });
+    });
+
+    body.querySelectorAll(".drawer-sort-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.drawerMovesSort = btn.dataset.dsort;
         renderDrawerBody(bundle, club);
       });
     });

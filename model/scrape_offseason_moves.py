@@ -366,6 +366,8 @@ def scrape_nwsl_free_agency() -> list[dict]:
                 "action": "REMOVE_DEPARTURE",
                 "player_name": pname,
                 "from_team": from_club,
+                "move_date": today,
+                "date_inferred": True,
                 "notes": f"{today} | Re-signed with {from_club} per Official NWSL 2027 Free Agency Tracker (nwslsoccer.com)",
             })
         elif to_club:
@@ -375,6 +377,8 @@ def scrape_nwsl_free_agency() -> list[dict]:
                 "move_type": "NWSL_TRANSFER",
                 "from_team": from_club,
                 "to_team": to_club,
+                "move_date": today,
+                "date_inferred": True,
                 "notes": f"{today} | Free agency move {from_club} -> {to_club} per Official NWSL 2027 Free Agency Tracker (nwslsoccer.com)",
             })
         else:
@@ -383,6 +387,8 @@ def scrape_nwsl_free_agency() -> list[dict]:
                 "player_name": pname,
                 "move_type": "DEPARTURE",
                 "from_team": from_club,
+                "move_date": today,
+                "date_inferred": True,
                 "notes": f"{today} | {team27_raw} per Official NWSL 2027 Free Agency Tracker (nwslsoccer.com)",
             })
 
@@ -484,6 +490,8 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
                 "position": pos,
                 "transfer_fee_usd": fee_usd,
                 "age": age,
+                "move_date": tx_date.isoformat(),
+                "date_inferred": False,
                 "notes": f"{tx_date.isoformat()} | {from_nwsl} -> {to_nwsl} (soccerdonna.de)",
             })
         elif to_nwsl and not from_nwsl:
@@ -498,6 +506,8 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
                     "position": pos,
                     "age": age,
                     "rookie_tier": 2,
+                    "move_date": tx_date.isoformat(),
+                    "date_inferred": False,
                     "notes": f"{tx_date.isoformat()} | Signed from {from_raw} (soccerdonna.de)",
                 })
             elif from_l not in {"", "-", "without club", "unknown"}:
@@ -510,6 +520,8 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
                     "transfer_fee_usd": fee_usd,
                     "age": age,
                     "league_tier": infer_league_tier(from_league),
+                    "move_date": tx_date.isoformat(),
+                    "date_inferred": False,
                     "notes": f"{tx_date.isoformat()} | Signed from {from_raw} ({from_league or 'intl'}) (soccerdonna.de)",
                 })
         elif from_nwsl and not to_nwsl:
@@ -519,6 +531,8 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
                 "move_type": "DEPARTURE",
                 "from_team": from_nwsl,
                 "position": pos,
+                "move_date": tx_date.isoformat(),
+                "date_inferred": False,
                 "notes": f"{tx_date.isoformat()} | Departed {from_nwsl} -> {to_raw} (soccerdonna.de)",
             })
 
@@ -546,6 +560,60 @@ def _extract_tag_href(tag, base_url: str) -> str:
     if not href or href.startswith("#") or href.lower().startswith("javascript:"):
         return ""
     return urllib.parse.urljoin(base_url, href) if base_url else href
+
+
+def _extract_date_from_url(url: str) -> str:
+    if not url:
+        return ""
+    patterns = [
+        r"/(20\d{2})/(\d{2})/(\d{2})(?:/|$)",
+        r"(20\d{2})-(\d{2})-(\d{2})",
+        r"(?:[-_/])(20\d{2})(\d{2})(\d{2})(?:[-_/.?&#]|$)",
+    ]
+    for pat in patterns:
+        m = re.search(pat, url)
+        if m:
+            try:
+                y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                return dt.date(y, mo, d).isoformat()
+            except ValueError:
+                pass
+    return ""
+
+
+def _extract_date_from_article_html(article_html: str) -> str:
+    if not article_html:
+        return ""
+    soup = BeautifulSoup(article_html, "html.parser")
+    candidates = []
+    for attr_name, attr_val in (
+        ("property", "article:published_time"),
+        ("name", "pubdate"),
+        ("name", "date"),
+        ("property", "og:published_time"),
+        ("itemprop", "datePublished"),
+    ):
+        for tag in soup.find_all("meta", attrs={attr_name: re.compile(rf"^{re.escape(attr_val)}$", re.I)}):
+            c = (tag.get("content") or "").strip()
+            if c:
+                candidates.append(c)
+    for script in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
+        raw = script.string or script.get_text() or ""
+        for m in re.finditer(r'"datePublished"\s*:\s*"([^"]+)"', raw):
+            candidates.append(m.group(1))
+    for t_tag in soup.find_all("time"):
+        dt_attr = (t_tag.get("datetime") or "").strip()
+        if dt_attr:
+            candidates.append(dt_attr)
+
+    for raw in candidates:
+        m = re.search(r"(20\d{2})-(\d{2})-(\d{2})", raw)
+        if m:
+            try:
+                return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+            except ValueError:
+                pass
+    return ""
 
 
 def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base_url: str = "") -> list[dict]:
@@ -612,6 +680,7 @@ def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base
         txt = html_lib.unescape(re.sub(r"\s+", " ", tag.get_text(" ", strip=True))).strip()
         if not (22 <= len(txt) <= 180):
             continue
+        href = _extract_tag_href(tag, base_url)
         # Remove leading date prefix like "Dec 04, 2026 " or "November 27, 2026 "
         d_str = ""
         m_d = re.match(r"^(?:FEATURED\s+)?([A-Z][a-z]{2,8}\s+\d{1,2},\s+20\d{2})\s+(.+)$", txt)
@@ -633,13 +702,33 @@ def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base
             txt = m_d.group(2).strip()
         if d_str == "OLD":
             continue
+        if not d_str:
+            url_d = _extract_date_from_url(href)
+            if url_d:
+                parsed_dt = dt.date.fromisoformat(url_d)
+                if parsed_dt < since_date:
+                    continue
+                d_str = url_d
+        if not d_str:
+            time_el = tag.find("time") or (tag.parent.find("time") if tag.parent else None)
+            if time_el:
+                dt_attr = (time_el.get("datetime") or "").strip()
+                m_iso = re.match(r"(20\d{2})-(\d{2})-(\d{2})", dt_attr)
+                if m_iso:
+                    try:
+                        parsed_dt = dt.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+                        if parsed_dt < since_date:
+                            continue
+                        d_str = parsed_dt.isoformat()
+                    except ValueError:
+                        pass
         key = txt.lower()
         if key not in seen:
             seen.add(key)
             items.append({
                 "title": txt,
                 "date_str": d_str,
-                "url": _extract_tag_href(tag, base_url),
+                "url": href,
                 "inline_html": "",
             })
     return items
@@ -884,6 +973,7 @@ def parse_eos_roster_article(
     article_html: str,
     asa_lkp: dict[str, dict],
     asa_names: list[tuple[str, dict]],
+    date_inferred: bool = False,
 ) -> tuple[list[dict], list[str]]:
     """
     Parse an End-of-Season Roster Update / Roster Decisions article body.
@@ -966,6 +1056,8 @@ def parse_eos_roster_article(
                         "action": "REMOVE_DEPARTURE",
                         "player_name": hit["player_name"],
                         "from_team": club,
+                        "move_date": date_tag,
+                        "date_inferred": date_inferred,
                         "notes": f"{date_tag} | {title}: extension/re-signing ({club} official)",
                     })
                 continue
@@ -981,6 +1073,8 @@ def parse_eos_roster_article(
                         "move_type": "SEI_OUT",
                         "from_team": club,
                         "position": hit["position"],
+                        "move_date": date_tag,
+                        "date_inferred": date_inferred,
                         "notes": f"{date_tag} | {title}: remains on SEI list ({club} official)",
                     })
                 continue
@@ -1015,6 +1109,8 @@ def parse_eos_roster_article(
                     "move_type": "DEPARTURE",
                     "from_team": club,
                     "position": hit["position"],
+                    "move_date": date_tag,
+                    "date_inferred": date_inferred,
                     "notes": f"{date_tag} | {title}: {reason} ({club} official)",
                 })
 
@@ -1073,6 +1169,7 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
             inline_html = art.get("inline_html") or ""
             t_norm = norm_key(title)
             tl = title.lower()
+            date_inferred = not bool(d_str)
             date_tag = d_str or today
 
             # Multi-player End-of-Season Roster Update / Roster Decisions -> fetch & parse article body
@@ -1088,7 +1185,17 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                         continue
 
                 if article_html:
-                    eos_moves, eos_notes = parse_eos_roster_article(club, title, date_tag, article_html, asa_lkp, asa_names)
+                    if not d_str:
+                        html_d = _extract_date_from_article_html(article_html)
+                        if html_d:
+                            if dt.date.fromisoformat(html_d) < since_date:
+                                continue
+                            d_str = html_d
+                            date_inferred = False
+                            date_tag = d_str
+                    eos_moves, eos_notes = parse_eos_roster_article(
+                        club, title, date_tag, article_html, asa_lkp, asa_names, date_inferred=date_inferred
+                    )
                     for m in eos_moves:
                         record_club_move(m)
                     if eos_notes:
@@ -1119,6 +1226,8 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                             "action": "REMOVE_DEPARTURE",
                             "player_name": pname,
                             "from_team": club,
+                            "move_date": date_tag,
+                            "date_inferred": date_inferred,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
                         continue
@@ -1131,6 +1240,8 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                         "move_type": "DEPARTURE",
                         "from_team": club,
                         "position": asa_pos,
+                        "move_date": date_tag,
+                        "date_inferred": date_inferred,
                         "notes": f"{date_tag} | {title} ({club} official)",
                     })
                     continue
@@ -1147,6 +1258,8 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                                 "from_team": club,
                                 "to_team": other_clubs[0],
                                 "position": asa_pos,
+                                "move_date": date_tag,
+                                "date_inferred": date_inferred,
                                 "notes": f"{date_tag} | {title} ({club} official)",
                             })
                         else:
@@ -1156,6 +1269,8 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                                 "move_type": "DEPARTURE",
                                 "from_team": club,
                                 "position": asa_pos,
+                                "move_date": date_tag,
+                                "date_inferred": date_inferred,
                                 "notes": f"{date_tag} | {title} ({club} official)",
                             })
                         continue
@@ -1173,6 +1288,8 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                             "from_team": asa_team,
                             "to_team": club,
                             "position": asa_pos,
+                            "move_date": date_tag,
+                            "date_inferred": date_inferred,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
                         continue
@@ -1182,6 +1299,8 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                             "action": "REMOVE_DEPARTURE",
                             "player_name": pname,
                             "from_team": club,
+                            "move_date": date_tag,
+                            "date_inferred": date_inferred,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
                         continue
@@ -1213,10 +1332,11 @@ def main():
     asa_lkp = load_asa_lookup(args.asa)
 
     all_moves = []
-    all_moves.extend(scrape_nwsl_free_agency())
+    # Run dated sources before the dateless NWSL FA Tracker fallback so true announcement dates win
     all_moves.extend(scrape_soccerdonna(since_dt))
     club_moves, club_report = scrape_all_club_pages(asa_lkp, since_dt)
     all_moves.extend(club_moves)
+    all_moves.extend(scrape_nwsl_free_agency())
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

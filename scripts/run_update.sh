@@ -71,6 +71,12 @@ MOVES_XLSX="model/${SEASON}_offseason_moves.xlsx"
 MOVES_CSV="model/${SEASON}_offseason_moves.csv"
 DEPTH_CHART_XLSX="model/${SEASON}_Projected_Depth_Charts.xlsx"
 
+PREV_MOVES_ARGS=()
+if [[ -f "$MOVES_XLSX" ]]; then
+  cp "$MOVES_XLSX" "$TMP_DIR/committed_moves.xlsx"
+  PREV_MOVES_ARGS=(--prev-xlsx "$TMP_DIR/committed_moves.xlsx")
+fi
+
 # 1. Optional — Sync latest offseason moves workbook from Google Drive
 if [[ -n "${MOVES_XLSX_URL:-}" ]]; then
   if curl -fsSL "$MOVES_XLSX_URL" -o "$TMP_DIR/moves_dl.xlsx" && \
@@ -108,7 +114,8 @@ if [[ "$SKIP_SCRAPE" == "false" ]] && [[ -f "$MOVES_XLSX" ]] && [[ -f "model/scr
     --xlsx "$MOVES_XLSX" \
     --json "$TMP_DIR/scraped_moves.json" \
     --asa model/asa_player_lookup.csv \
-    --csv "$MOVES_CSV"
+    --csv "$MOVES_CSV" \
+    "${PREV_MOVES_ARGS[@]}"
   if [[ -f "$TMP_DIR/scraper_report.md" ]]; then
     echo "=== Scraper Report ==="
     cat "$TMP_DIR/scraper_report.md"

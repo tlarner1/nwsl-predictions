@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261209a" />
+  <link rel="stylesheet" href="styles.css?v=20261216a" />
 </head>
 <body>
   <header class="site-header">
@@ -188,23 +188,21 @@
           <select id="moves-club-filter" class="field-select">
             <option value="ALL">All 16 Clubs</option>
           </select>
+          <label class="sr-only" for="moves-sort-select">Sort moves</label>
+          <select id="moves-sort-select" class="field-select field-select--sort" aria-label="Sort moves">
+            <option value="move_date:desc">Sort: Latest First</option>
+            <option value="move_date:asc">Sort: Oldest First</option>
+            <option value="move_type:asc">Sort: Move Type</option>
+            <option value="asa_rating_g96:desc">Sort: Highest g+/96</option>
+            <option value="asa_last_min:desc">Sort: Most 2026 Min</option>
+            <option value="player_name:asc">Sort: Player (A–Z)</option>
+          </select>
           <div id="moves-type-pills" class="pill-group" role="group" aria-label="Filter by move type"></div>
         </div>
 
         <div class="table-scroll">
           <table class="data-table">
-            <thead>
-              <tr>
-                <th class="col-left">Player</th>
-                <th class="col-left">Move</th>
-                <th class="col-left">From</th>
-                <th class="col-left">To</th>
-                <th>Pos</th>
-                <th>2026 Min</th>
-                <th title="Goals Added per 96 minutes (0.000 = league average)">g+/96</th>
-                <th class="col-left">Notes</th>
-              </tr>
-            </thead>
+            <thead id="moves-thead"></thead>
             <tbody id="moves-tbody"></tbody>
           </table>
         </div>
@@ -343,6 +341,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=20261212a"></script>
+  <script src="app.js?v=20261216a"></script>
 </body>
 </html>
