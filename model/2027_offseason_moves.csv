@@ -3,27 +3,43 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-12-16,Emeri Adames,NWSL_TRANSFER,Seattle Reign FC,Bay FC,W,,,,,,,,,2026-12-16 | Bay FC Acquires Forward Emeri Adames from Seattle Reign FC (Bay FC official)
 2026-11-18,Jess Carter,NWSL_TRANSFER,NJ/NY Gotham FC,Bay FC,CB,,,,,,,,,Signed through 2028 (England international)
 2026-11-30,Arin Wright,NWSL_TRANSFER,Racing Louisville FC,Chicago Stars FC,CB,,,,,,,,,Signed through 2028 (2026 Best XI)
+2026-12-21,Cassie Miller,NWSL_TRANSFER,Seattle Reign FC,Chicago Stars FC,GK,,,,,,,,,2026-12-21 | Free agent goalkeeper Cassie Miller signs with Chicago Stars FC through 2028 (chicagostars.com)
 2026-11-18,Kerry Abello,NWSL_TRANSFER,Orlando Pride,Chicago Stars FC,FB,,,,,,,,,Signed through 2029
 2026-10-08,Racheal Kundananji,NWSL_TRANSFER,Bay FC,Chicago Stars FC,W,,,,,,,,,Joined Chicago Stars for 2027
 2026-11-30,Sarah Gorden,NWSL_TRANSFER,Angel City FC,Denver Summit FC,CB,,,,,,,,,Free agent signing through 2029 (2026 Best XI Second Team)
 2026-12-18,Sydney Collins,NWSL_TRANSFER,Bay FC,Houston Dash,FB,,,,,,,,,2026-12-18 | Bay FC Transfers Defender Sydney Collins to Houston Dash (Bay FC official)
 2026-12-08,Hal Hershfelt,NWSL_TRANSFER,Washington Spirit,Kansas City Current,DM,,,,,,,,,2026-12-08 | Kansas City Current Signs Standout Midfielder Hal Hershfelt Through 2030 (Kansas City Current official)
+2026-12-09,Mandy McGlynn,NWSL_TRANSFER,Utah Royals FC,NJ/NY Gotham FC,GK,,475000.0,,,,,,,"2026-12-09 | Traded from Utah Royals FC for $475,000 intraleague transfer funds, signed through 2029 (rsl.com, gothamfc.com)"
 2026-10-08,Ella Hase,NWSL_TRANSFER,Racing Louisville FC,North Carolina Courage,W,,,,,,,,,"2026-10-08 | Acquired via mid-season trade from Racing Louisville FC; confirmed on 2027 contracted roster (nccourage.com, racingloufc.com)"
-2026-12-19,Kaylie Collins,NWSL_TRANSFER,Washington Spirit,Seattle Reign FC,GK,,,,,,,,,2026-12-19 | Free agency move Washington Spirit -> Seattle Reign FC per Official NWSL 2027 Free Agency Tracker (nwslsoccer.com)
-2026-12-19,Dijana Haracic,NWSL_TRANSFER,San Diego Wave FC,Utah Royals FC,GK,,,,,,,,,2026-12-19 | Free agency move San Diego Wave FC -> Utah Royals FC per Official NWSL 2027 Free Agency Tracker (nwslsoccer.com)
+2026-12-10,Kaylie Collins,NWSL_TRANSFER,Washington Spirit,Seattle Reign FC,GK,,,,,,,,,2026-12-10 | Signed free agent goalkeeper Kaylie Collins through 2027 w/ 2028 option (reignfc.com/2027-transaction-tracker)
+2026-12-18,Dijana Haracic,NWSL_TRANSFER,San Diego Wave FC,Utah Royals FC,GK,,,,,,,,,2026-12-18 | Utah Royals FC signs goalkeeper DiDi Haračić to two-year deal through 2028 (rsl.com)
+2026-12-21,América Frías,INTL_TRANSFER,,Bay FC,CM,,,22.0,0,2,,,,2026-12-21 | Signed midfielder América Frías from Cruz Azul (Liga MX Femenil) through 2027 (bayfc.com)
+2026-12-18,Kaylane Vieira,INTL_TRANSFER,,Kansas City Current,AM,,1000000.0,18.0,4,2,,,,2026-12-18 | Acquired Brazilian midfielder from Flamengo through 2030 ($1M reported fee) (kansascitycurrent.com)
+2026-09-03,Maëva Nyadjou,INTL_TRANSFER,,Kansas City Current,CB,,,20.0,6,3,,,,"2026-09-03 | Signed Cameroon intl defender from Amazone FAP through 2029; 0 ASA 2026 min, on Dec 4 EOS roster (kansascitycurrent.com)"
+2026-08-18,Ami Diallo,INTL_TRANSFER,,Seattle Reign FC,ST,,,26.0,2,3,,,,"2026-08-18 | Signed Ivorian forward from ASEC Mimosas through 2028; 0 ASA 2026 min, on Dec 3 EOS roster (reignfc.com)"
+2026-07-21,Alimata Bélem,INTL_TRANSFER,,Washington Spirit,CB,75000.0,,22.0,,1,,,,"2026-07-21 | Signed from SD Eibar (Liga F) through 2029; loan ends Dec 31, joining Spirit Jan 2027 preseason (washingtonspirit.com)"
 2026-12-04,Jasmine Aikey,COLLEGE,,Denver Summit FC,W,,,,,,1,,,"2026-12-04 | 2025 MAC Hermann Trophy winner (Stanford); missed 2026 rookie season with Mar 2026 ACL tear, listed on active 2027 contracted roster for NWSL debut (denversummitfc.com)"
+2026-12-17,Ella Carter,COLLEGE,,Kansas City Current,DM,,,,,,2,,,2026-12-17 | Collegiate signing from Univ. of Virginia through 2027 (kansascitycurrent.com)
+2026-12-11,Ava Bramblett,COLLEGE,,NJ/NY Gotham FC,CB,,,,,,1,,,2026-12-11 | Signed Ohio State captain (2026 Big Ten Defender of the Year) through 2029 (gothamfc.com)
+2026-12-18,Faith Leyba,COLLEGE,,Orlando Pride,CB,,,,,,1,,,"2026-12-18 | Colorado CB, 2026 1st-Team All-American & Big 12 DOTY; signed through 2029 + 2030 option (orlandocitysc.com)"
+2026-12-18,Hope Leyba,COLLEGE,,Orlando Pride,ST,,,,,,1,,,"2026-12-18 | Colorado ST, 2025 1st-Team / 2026 2nd-Team All-American; signed through 2029 + 2030 option (orlandocitysc.com)"
+2026-12-21,Kaleigh McPherson,COLLEGE,,Orlando Pride,CM,,,,,,2,,,"2026-12-21 | Michigan State CM, 3rd-Team All-Big Ten; signed through 2029 + 2030 option (orlandocitysc.com)"
 2026-12-04,Hina Sugita,SEI_RETURN,,Angel City FC,DM,,,,,,,,,2026-12-04 | Missed 2026 season with torn ACL (Mar 2026); listed on active 2027 contracted roster in EOS update (angelcity.com)
+2026-11-13,Alyssa Malonson,SEI_RETURN,,Bay FC,FB,,,,,,,,,2026-11-13 | Missed 2026 with Mar 9 ACL tear; listed active under contract through 2027 on EOS update (bayfc.com)
+2026-12-02,Marisa DiGrande,SEI_RETURN,,Racing Louisville FC,CM,,,,,,,,,2026-12-02 | Missed 2026 on maternity leave (gave birth Aug 2026); on 21-player 2027 EOS roster (racingloufc.com)
 2026-12-03,Alexis Loera,SEI_RETURN,,Utah Royals FC,CM,,,,,,,,,"2026-12-03 | Listed as Alex Loera; missed 2026 on ACL SEI, returning under contract through 2027 without SEI tag (rsl.com)"
 2026-11-24,Mackenzie Wood,LOAN_IN,,Chicago Stars FC,GK,,,,,,,,,2026-11-24 | Returned to Chicago Stars FC roster following 2026 loan to Portland Thorns FC per EOS roster update (chicagostars.com)
 2026-12-04,Pauline Peyraud-Magnin,LOAN_OUT,Denver Summit FC,,GK,,,,,,,,,"2026-12-04 | End-of-season contract updates: under contract through 2027, remains on loan with Crystal Palace (WSL) through June 2027 (denversummitfc.com)"
-2026-11-10,Simone Jackson,LOAN_OUT,Orlando Pride,,W,,,,,,,,,2026-11-10 | Remains on loan to FC Rosengård (Sweden) through June 2027 (orlandocitysc.com)
+2026-08-19,Simone Jackson,LOAN_OUT,Orlando Pride,,W,,,,,,,,,"2026-08-19 | Loaned to FC Rosengård (Sweden) through June 30, 2027 (orlandocitysc.com)"
 2026-12-04,Alana Cook,SEI_OUT,Kansas City Current,,CB,,,,,,,,,2026-12-04 | End-of-year roster update: remains on season-ending injury (SEI) list after May 2025 ACL/MCL/meniscus tear (kansascitycurrent.com)
 2026-12-04,Mary Long,SEI_OUT,Kansas City Current,,ST,,,,,,,,,2026-12-04 | End-of-year roster update: placed on season-ending injury (SEI) list after knee injury (kansascitycurrent.com)
+2026-12-09,Bruninha,SEI_OUT,NJ/NY Gotham FC,,FB,,,,,,,,,"2026-12-09 | Torn ACL Oct 13, 2026; remains on season-ending injury (SEI) list entering 2027 (gothamfc.com)"
 2026-12-03,Madeline Dahlien,SEI_OUT,Seattle Reign FC,,W,,,,,,,,,"2026-12-03 | Torn ACL suffered Oct 17, 2026; confirmed remaining on Season-Ending Injury list entering 2027 (reignfc.com)"
 2026-12-04,Claire Emslie,DEPARTURE,Angel City FC,,W,,,,,,,,,2026-12-04 | End-of-season roster update: contract expiring at end of 2026 / free agent (angelcity.com)
 2026-10-29,Hannah Seabert,DEPARTURE,Angel City FC,,GK,,,,,,,,,2026-10-29 | Announced retirement from professional soccer; confirmed in Dec 4 EOS roster update (angelcity.com)
 2026-12-04,Jennie Immethun,DEPARTURE,Angel City FC,,DM,,,,,,,,,2026-12-04 | End-of-season roster update: contract expiring at end of 2026 / free agent (angelcity.com)
 2026-06-17,Kennedy Fuller,DEPARTURE,Angel City FC,,AM,,,,,,,,,"2026-06-17 | Mid-season transfer to Bay FC (already logged minutes for Bay FC in ASA 2026) (bayfc.com, angelcity.com)"
+2026-08-18,Phair Casey Yu-Jin,DEPARTURE,Angel City FC,,ST,,,,,,,,,2026-08-18 | Permanent transfer to Feyenoord Rotterdam (Vrouwen Eredivisie) (angelcity.com)
 2026-12-04,Sophia Mattice,DEPARTURE,Angel City FC,,FB,,,,,,,,,2026-12-04 | End-of-season roster update: contract expiring at end of 2026 / free agent (angelcity.com)
 2026-11-13,Abby Dahlkemper,DEPARTURE,Bay FC,,CB,,,,,,,,,Out of contract / free agent
 2026-11-13,Camryn Miller,DEPARTURE,Bay FC,,CB,,,,,,,,,Out of contract / free agent
@@ -32,7 +48,7 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-11-13,Kelli Hubly,DEPARTURE,Bay FC,,CB,,,,,,,,,Out of contract / free agent
 2026-08-19,Tess Boade,DEPARTURE,Bay FC,,AM,,,,,,,,,"2026-08-19 | Mid-season mutual contract termination; signed with NJ/NY Gotham FC on Aug 20 (already logged minutes for Gotham in ASA 2026) (bayfc.com, gothamfc.com)"
 2026-11-13,Alyssa Naeher,DEPARTURE,Chicago Stars FC,,GK,,,,,,,,,Retired
-2026-12-18,Anna Gasper,DEPARTURE,Chicago Stars FC,,CM,,,,,,,,,2026-12-18 | Departed Chicago Stars FC -> Without Club (soccerdonna.de)
+2026-12-18,Anna Gasper,DEPARTURE,Chicago Stars FC,,CM,,,,,,,,,2026-12-18 | Chicago Stars FC and midfielder Anna Gasper mutually agree to part ways (chicagostars.com)
 2026-11-24,Halle Mackiewicz,DEPARTURE,Chicago Stars FC,,GK,,,,,,,,,Retired
 2026-08-13,Ivonne Chacón,DEPARTURE,Chicago Stars FC,,ST,,,,,,,,,2026-08-13 | Mid-2026 transfer to Fiorentina; not on Nov 24 EOS contracted roster (chicagostars.com)
 2026-09-07,Jameese Joseph,DEPARTURE,Chicago Stars FC,,W,,,,,,,,,"2026-09-07 | Mid-season trade to Utah Royals FC (already logged minutes for Utah Royals in ASA 2026; extended through 2029) (chicagostars.com, rsl.com)"
@@ -51,6 +67,11 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-12-04,Jordan Nytes,DEPARTURE,Denver Summit FC,,GK,,,,,,,,,2026-12-04 | End-of-season contract updates: contracted through end of 2026 / out of contract; conversations ongoing (denversummitfc.com)
 2026-12-04,Kat Asman,DEPARTURE,Denver Summit FC,,GK,,,,,,,,,2026-12-04 | End-of-season contract updates: 2026 loan from Orlando Pride concluded at end of 2026; also out of contract with Orlando (denversummitfc.com)
 2026-12-04,Meg Boade,DEPARTURE,Denver Summit FC,,AM,,,,,,,,,2026-12-04 | End-of-season contract updates: contracted through end of 2026 / out of contract; conversations ongoing (denversummitfc.com)
+2026-07-01,Allysha Chapman,DEPARTURE,Houston Dash,,FB,,,,,,,,,"2026-07-01 | Free agent / 2027 mutual option not exercised, unsigned as of Dec 21 (houstondynamofc.com)"
+2026-07-01,Malia Berkely,DEPARTURE,Houston Dash,,CB,,,,,,,,,"2026-07-01 | Free agent / out of contract end of 2026, unsigned as of Dec 21 (also on maternity leave) (houstondynamofc.com)"
+2026-07-01,Messiah Bright,DEPARTURE,Houston Dash,,ST,,,,,,,,,"2026-07-01 | Free agent / 2027 option not exercised, unsigned as of Dec 21 (houstondynamofc.com)"
+2026-07-01,Natalie Bain,DEPARTURE,Houston Dash,,CB,,,,,,,,,2026-07-01 | Maiden-name ASA duplicate of Natalie Hammond (re-signed through 2028 on Oct 21); drop duplicate row (houstondynamofc.com)
+2026-07-01,Sophie Schmidt,DEPARTURE,Houston Dash,,ST,,,,,,,,,"2026-07-01 | Free agent / 2027 mutual option not exercised, unsigned as of Dec 21 (houstondynamofc.com)"
 2026-03-19,Yazmeen Ryan,DEPARTURE,Houston Dash,,W,,,,,,,,,"2026-03-19 | Early-season trade to Denver Summit FC (already logged minutes for Denver Summit in ASA 2026) (houstondynamofc.com, denversummitfc.com)"
 2026-06-19,Ally Sentnor,DEPARTURE,Kansas City Current,,AM,,,,,,,,,"2026-06-19 | Mid-season trade to Angel City FC (already logged minutes for Angel City in ASA 2026; extended through 2029) (kansascitycurrent.com, angelcity.com)"
 2026-12-04,Avery Clark,DEPARTURE,Kansas City Current,,ST,,,,,,,,,2026-12-04 | End-of-year roster update: out of contract / 2027 unrestricted free agent after short-term deal (kansascitycurrent.com)
@@ -58,14 +79,23 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-12-04,Clare Gagne,DEPARTURE,Kansas City Current,,GK,,,,,,,,,2026-12-04 | End-of-year roster update: out of contract / 2027 unrestricted free agent (kansascitycurrent.com)
 2026-12-04,Flora Marta Lacho,DEPARTURE,Kansas City Current,,ST,,,,,,,,,"2026-12-04 | End-of-year roster update: HB Køge loan expires Dec 2026, entering free agency (kansascitycurrent.com)"
 2026-09-16,Gianna Paul,DEPARTURE,Kansas City Current,,W,,,,,,,,,"2026-09-16 | Mid-season trade to North Carolina Courage (already logged minutes for NC Courage in ASA 2026) (kansascitycurrent.com, nccourage.com)"
+2026-04-20,Kelsey Branson,DEPARTURE,Kansas City Current,,DM,,,,,,,,,2026-04-20 | Short-term injury replacement contract expired (not on Dec 4 EOS contracted roster) (kansascitycurrent.com)
 2026-12-04,Kolo Suliafu,DEPARTURE,Kansas City Current,,FB,,,,,,,,,2026-12-04 | End-of-year roster update: out of contract / 2027 unrestricted free agent (kansascitycurrent.com)
+2026-06-02,Kyra Carusa,DEPARTURE,Kansas City Current,,ST,,,,,,,,,2026-06-02 | Loan from HB Køge Women recalled early (not on Dec 4 EOS contracted roster) (kansascitycurrent.com)
 2026-12-04,Rocky Rodríguez,DEPARTURE,Kansas City Current,,DM,,,,,,,,,2026-12-04 | End-of-year roster update: out of contract / 2027 unrestricted free agent (kansascitycurrent.com)
+2026-12-09,Andrea Kitahata,DEPARTURE,NJ/NY Gotham FC,,FB,,,,,,,,,"2026-12-09 | EOS roster update: out of contract / free agent in discussions, unsigned as of Dec 21 (gothamfc.com)"
 2026-11-23,Ann-Katrin Berger,DEPARTURE,NJ/NY Gotham FC,,GK,,,,,,,,,Departed Gotham FC to join Union Berlin (2026 GK of the Year)
 2026-07-27,Esther González,DEPARTURE,NJ/NY Gotham FC,,ST,,,,,,,,,"2026-07-27 | Mid-season mutual contract termination; signed with Al Qadsiah (Saudi) on Aug 23, 2026 (gothamfc.com)"
+2026-06-30,Katie Lampson,DEPARTURE,NJ/NY Gotham FC,,ST,,,,,,,,,2026-06-30 | Retired from professional soccer (formerly Katie Stengel) (gothamfc.com)
 2026-07-28,Khyah Harper,DEPARTURE,NJ/NY Gotham FC,,W,,,,,,,,,"2026-07-28 | Mid-season free transfer to Houston Dash (already logged minutes for Houston Dash in ASA 2026) (gothamfc.com, houstondynamofc.com)"
 2026-06-17,Lilly Reale,DEPARTURE,NJ/NY Gotham FC,,FB,,,,,,,,,"2026-06-17 | Mid-season trade to Boston Legacy FC (already logged minutes for Boston Legacy in ASA 2026) (gothamfc.com, bostonlegacyfc.com)"
+2026-12-09,Mandy Freeman,DEPARTURE,NJ/NY Gotham FC,,FB,,,,,,,,,"2026-12-09 | EOS roster update: out of contract / free agent in discussions, unsigned as of Dec 21 (gothamfc.com)"
+2026-12-09,Meredith Speck,DEPARTURE,NJ/NY Gotham FC,,W,,,,,,,,,"2026-12-09 | EOS roster update: out of contract / free agent in discussions, unsigned as of Dec 21 (gothamfc.com)"
+2026-12-09,Midge Purce,DEPARTURE,NJ/NY Gotham FC,,FB,,,,,,,,,"2026-12-09 | EOS roster update: out of contract / free agent in discussions, unsigned as of Dec 21 (gothamfc.com)"
+2026-12-09,Olivia Wingate,DEPARTURE,NJ/NY Gotham FC,,FB,,,,,,,,,"2026-12-09 | EOS roster update: out of contract / free agent in discussions, unsigned as of Dec 21 (gothamfc.com)"
 2026-11-27,Princess Ademiluyi,DEPARTURE,NJ/NY Gotham FC,,ST,,,,,,,,,2026-11-27 | Permanently transferred to Ipswich Town FC (FA WSL 2) for undisclosed fee after loan spell (gothamfc.com)
 2026-08-21,Sarah Schupansky,DEPARTURE,NJ/NY Gotham FC,,AM,,,,,,,,,"2026-08-21 | Mid-season trade to Boston Legacy FC (already logged minutes for Boston Legacy in ASA 2026) (gothamfc.com, bostonlegacyfc.com)"
+2026-12-09,Tess Boade,DEPARTURE,NJ/NY Gotham FC,,AM,,,,,,,,,"2026-12-09 | EOS roster update: out of contract / free agent in discussions, unsigned as of Dec 21 (gothamfc.com)"
 2026-06-02,Cortnee Vine,DEPARTURE,North Carolina Courage,,W,,,,,,,,,2026-06-02 | Mid-season mutual contract termination; not on 2027 roster (nccourage.com)
 2026-12-05,Dani Weatherholt,DEPARTURE,North Carolina Courage,,FB,,,,,,,,,2026-12-05 | End-of-season roster update: contract expiring end of year / free agent (nccourage.com)
 2026-12-05,Hannah Betfort,DEPARTURE,North Carolina Courage,,ST,,,,,,,,,2026-12-05 | End-of-season roster update: contract expiring end of year / free agent (nccourage.com)
@@ -102,7 +132,6 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-12-04,Kimmi Ascanio,DEPARTURE,San Diego Wave FC,,DM,,,,,,,,,2026-12-04 | End-of-year roster decisions: out of contract / NWSL free agent (sandiegowavefc.com)
 2026-07-23,Leah Freeman,DEPARTURE,San Diego Wave FC,,GK,,,,,,,,,2026-07-23 | Mid-season mutual contract termination; not on 2027 roster (sandiegowavefc.com)
 2026-12-04,Nya Harrison,DEPARTURE,San Diego Wave FC,,FB,,,,,,,,,"2026-12-04 | End-of-year roster decisions: out of contract / free agent, in discussions for 2027 but unsigned as of Dec 7 (sandiegowavefc.com)"
-2026-12-03,Cassie Miller,DEPARTURE,Seattle Reign FC,,GK,,,,,,,,,2026-12-03 | Roster decisions: out of contract / entering free agency (reignfc.com)
 2026-12-03,Jess Fishlock,DEPARTURE,Seattle Reign FC,,AM,,,,,,,,,2026-12-03 | Roster decisions: retired following 2026 NWSL season (reignfc.com)
 2026-12-03,Ruby Hladek,DEPARTURE,Seattle Reign FC,,FB,,,,,,,,,2026-12-03 | Roster decisions: out of contract / entering free agency (reignfc.com)
 2026-12-03,Shae Holmes,DEPARTURE,Seattle Reign FC,,FB,,,,,,,,,2026-12-03 | Roster decisions: out of contract / entering free agency (reignfc.com)
@@ -115,7 +144,6 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-07-03,Janni Thomsen,DEPARTURE,Utah Royals FC,,FB,,,,,,,,,2026-07-03 | Mid-season transfer to London City Lionesses; not on 2027 roster (rsl.com)
 2026-08-05,Kalea Eichenberger,DEPARTURE,Utah Royals FC,,ST,,,,,,,,,"2026-08-05 | Short-term NTRP ended; signed with Dallas Trinity FC, not on 2027 roster (rsl.com)"
 2026-08-13,Lara Prasnikar,DEPARTURE,Utah Royals FC,,ST,,,,,,,,,2026-08-13 | Mid-season transfer to VfL Wolfsburg; not on 2027 roster (rsl.com)
-2026-12-03,Tatumn Milazzo,DEPARTURE,Utah Royals FC,,CB,,,,,,,,,"2026-12-03 | End-of-season roster decisions: not contracted for 2027 / free agent, in discussions but unsigned as of Dec 7 (rsl.com)"
 2026-12-09,Casey Krueger,DEPARTURE,Washington Spirit,,FB,,,,,,,,,2026-12-09 | Washington Spirit Announces End-of-Season Roster Update: free agent / out of contract (Washington Spirit official)
 2026-12-09,Emma Gaines-Ramos,DEPARTURE,Washington Spirit,,ST,,,,,,,,,2026-12-09 | Washington Spirit Announces End-of-Season Roster Update: free agent / out of contract (Washington Spirit official)
 2026-10-08,Gift Monday,DEPARTURE,Washington Spirit,,ST,,,,,,,,,"2026-10-08 | Mid-season trade to Boston Legacy FC (already logged minutes for Boston in ASA 2026) (washingtonspirit.com, equalizersoccer.com)"
