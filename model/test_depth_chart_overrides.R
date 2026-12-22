@@ -356,4 +356,67 @@ assert_near(et_in$neg_continuity_pct, reg_in$neg_continuity_pct, 1e-5, "ET vs Re
 message(sprintf("  Verified ET vs Reg invariance: 0-move pos_cont=%.1f%% vs %.1f%% | signing proj_min=%.1f vs %.1f, IncCF_O=%.3f vs %.3f",
                 et_0$pos_continuity_pct*100, reg_0$pos_continuity_pct*100, min_new_et, min_new_reg, et_in$inc_cf_O, reg_in$inc_cf_O))
 
+# ==============================================================================
+# 9. Fee-to-MV Power-Law Scaling & Rubric Tier Base Tests
+# ==============================================================================
+message("[Test 9] Fee-to-MV power-law scaling & Rubric_Fallback tier bases...")
+
+# 9a: Sub-linear fee compression (ratio mv / fee_eur decreases monotonically)
+fees_usd <- c(100000, 500000, 1000000, 1500000)
+mvs_sub  <- vapply(fees_usd, function(f) fee_to_equiv_mv_eur(f, age = 24, league_tier = 2L), numeric(1))
+ratios   <- mvs_sub / (fees_usd * 0.92)
+assert_true(all(diff(mvs_sub) > 0), "fee_to_equiv_mv_eur increases with fee")
+assert_true(all(diff(ratios) < 0),  "MV/fee_eur ratio decreases monotonically (sub-linear scaling)")
+
+# 9b: Selling league-tier ordering at $1M, age 24
+mv_t1 <- fee_to_equiv_mv_eur(1000000, age = 24, league_tier = 1L)
+mv_t2 <- fee_to_equiv_mv_eur(1000000, age = 24, league_tier = 2L)
+mv_t3 <- fee_to_equiv_mv_eur(1000000, age = 24, league_tier = 3L)
+assert_true(mv_t1 > mv_t2 && mv_t2 > mv_t3, "Tier ordering T1 > T2 > T3 at $1M, age 24")
+
+# 9c: U23 youth-upside discount at $1M, T2 (no discount above age 23)
+mv_a18 <- fee_to_equiv_mv_eur(1000000, age = 18, league_tier = 2L)
+mv_a21 <- fee_to_equiv_mv_eur(1000000, age = 21, league_tier = 2L)
+mv_a23 <- fee_to_equiv_mv_eur(1000000, age = 23, league_tier = 2L)
+mv_a26 <- fee_to_equiv_mv_eur(1000000, age = 26, league_tier = 2L)
+assert_true(mv_a18 < mv_a21 && mv_a21 < mv_a23, "U23 youth discount: age 18 < 21 < 23")
+assert_near(mv_a23, mv_a26, 1e-6, "No youth discount above age 23 (age 23 == age 26)")
+
+# 9d: Exact spot check for Kaylane Vieira profile ($1M, age 18, T2)
+assert_true(abs(mv_a18 - 214273) < 500, sprintf("Kaylane equiv MV expected ~214,273 EUR, got %.0f", mv_a18))
+
+# 9e: MV + fee blend uses fee_equiv_mv rather than raw fee_eur
+mock_bridge <- list(model = lm(rating_g96 ~ log_mv + has_nt + age_c, data = tibble(
+  log_mv     = c(4.5, 5.0, 5.5, 6.0),
+  has_nt     = c(0, 0, 1, 1),
+  age_c      = c(-2, 0, 0, 2),
+  rating_g96 = c(-0.04, -0.01, 0.02, 0.05)
+)))
+pred_blend <- predict_external_player_g96(
+  mv_eur           = 150000,
+  transfer_fee_usd = 1000000,
+  age              = 18,
+  nt_caps          = 4L,
+  league_tier      = 2L,
+  mv_bridge        = mock_bridge
+)
+expected_eff_mv <- max(150000, 0.5 * 150000 + 0.5 * mv_a18)
+expected_blend  <- as.numeric(predict(mock_bridge$model, newdata = tibble(
+  log_mv = log10(expected_eff_mv), has_nt = 0, age_c = 18 - 25
+)))
+raw_fee_eff_mv  <- max(150000, 0.5 * 150000 + 0.5 * (1000000 * 0.92))
+raw_fee_pred    <- as.numeric(predict(mock_bridge$model, newdata = tibble(
+  log_mv = log10(raw_fee_eff_mv), has_nt = 0, age_c = 18 - 25
+)))
+assert_near(pred_blend, max(-0.04, min(0.09, expected_blend)), 1e-6, "MV + fee blend uses fee_equiv_mv")
+assert_true(pred_blend < raw_fee_pred, "MV + fee blend is strictly lower than raw fee_eur blend")
+
+# 9f: Rubric_Fallback tier bases (mv_bridge = NULL, no MV or fee)
+assert_near(predict_external_player_g96(league_tier = 1L, nt_caps =  0L, role_hint = "Rotation", mv_bridge = NULL), -0.008, 1e-6, "Rubric T1, 0 caps, Rotation = -0.008")
+assert_near(predict_external_player_g96(league_tier = 2L, nt_caps =  0L, role_hint = "Rotation", mv_bridge = NULL), -0.022, 1e-6, "Rubric T2, 0 caps, Rotation = -0.022 (America Frias)")
+assert_near(predict_external_player_g96(league_tier = 3L, nt_caps =  6L, role_hint = "Rotation", mv_bridge = NULL), -0.027, 1e-6, "Rubric T3, 6 caps, Rotation = -0.027 (Maeva Nyadjou)")
+assert_near(predict_external_player_g96(league_tier = 3L, nt_caps =  2L, role_hint = "Rotation", mv_bridge = NULL), -0.032, 1e-6, "Rubric T3, 2 caps, Rotation = -0.032 (Ami Diallo)")
+assert_near(predict_external_player_g96(league_tier = 1L, nt_caps = 10L, role_hint = "Starter",  mv_bridge = NULL),  0.019, 1e-6, "Rubric T1, 10 caps, Starter = +0.019")
+message(sprintf("  Verified Fee_Bridge & Rubric_Fallback: Kaylane equiv_MV=EUR %.0f, T1/T2/T3 rubric OK", mv_a18))
+
 message("ALL DEPTH-CHART OVERRIDE, ALIGNED CONTINUITY & TALENT-ANCHOR TESTS PASSED!")

@@ -502,14 +502,43 @@ fit_soccerdonna_mv_bridge <- function(player_ratings, sd_df) {
   list(model = fit, data = joined, r = r_val, r2 = summary(fit)$r.squared)
 }
 
+fee_to_equiv_mv_eur <- function(transfer_fee_usd, age = 24, league_tier = 2L) {
+  fee_eur <- transfer_fee_usd * 0.92
+  # Power-law scaling calibrated on 2024-2026 Soccerdonna transfer history (n = 171)
+  # and backtested on 2025-2026 international -> NWSL arrivals:
+  #   - Sub-linear fee compression: anchor EUR 250k -> EUR 155k, exponent 0.55
+  #   - Selling league-tier multiplier (aligned with scrape_offseason_moves.py):
+  #       T1 (WSL / Liga F / Premiere Ligue / Frauen-Bundesliga): 1.10
+  #       T2 (Serie A / Liga MX / Brasileirao / Damallsvenskan / Toppserien / Eredivisie / NSL): 0.85
+  #       T3 (other / emerging leagues): 0.70
+  #   - U23 youth-upside discount (~4.5%/yr below age 23; age 18 -> ~0.79x)
+  tier_mult <- switch(as.character(coalesce(as.integer(league_tier), 2L)),
+    "1" = 1.10,
+    "2" = 0.85,
+    "3" = 0.70,
+    0.70
+  )
+  eff_age <- coalesce(as.numeric(age), 24)
+  youth_mult <- 10^(0.020 * pmin(0, eff_age - 23))
+  155000 * ((fee_eur / 250000)^0.55) * tier_mult * youth_mult
+}
+
 predict_external_player_g96 <- function(mv_eur = NA_real_, transfer_fee_usd = NA_real_,
                                         age = 24, nt_caps = 0L, league_tier = 2L,
                                         role_hint = "Rotation", mv_bridge = NULL,
                                         params = OFFSEASON_DEFAULTS) {
   eff_mv <- mv_eur
   if (!is.na(transfer_fee_usd) && transfer_fee_usd > 0) {
-    fee_eur <- transfer_fee_usd * 0.92
-    eff_mv <- if (is.na(eff_mv) || eff_mv <= 0) fee_eur * 0.85 else max(eff_mv, 0.5 * eff_mv + 0.5 * fee_eur)
+    fee_equiv_mv <- fee_to_equiv_mv_eur(
+      transfer_fee_usd = transfer_fee_usd,
+      age              = age,
+      league_tier      = league_tier
+    )
+    eff_mv <- if (is.na(eff_mv) || eff_mv <= 0) {
+      fee_equiv_mv
+    } else {
+      max(eff_mv, 0.5 * eff_mv + 0.5 * fee_equiv_mv)
+    }
   }
 
   if (!is.null(mv_bridge) && !is.na(eff_mv) && eff_mv > 0) {
@@ -522,11 +551,11 @@ predict_external_player_g96 <- function(mv_eur = NA_real_, transfer_fee_usd = NA
     return(pmax(-0.04, pmin(0.09, pred)))
   }
 
-  tier_base <- switch(as.character(coalesce(league_tier, 2L)),
-    "1" =  0.025, # WSL / top UWCL clubs
-    "2" =  0.005, # Liga F / Premiere Ligue / Bundesliga / Serie A
-    "3" = -0.012, # Sweden / Brazil / Mexico / Japan / Australia / USLS
-    -0.020
+  tier_base <- switch(as.character(coalesce(as.integer(league_tier), 2L)),
+    "1" = -0.008, # WSL / Liga F / Premiere Ligue / Frauen-Bundesliga
+    "2" = -0.022, # Serie A / Liga MX / Brasileirao / Damallsvenskan / Toppserien / Eredivisie / NSL
+    "3" = -0.032, # Other / emerging leagues (USLS / Japan / Australia / CONMEBOL ex-BRA / CAF)
+    -0.035
   )
   role_adj <- switch(tolower(coalesce(role_hint, "rotation")),
     "starter"  =  0.015,
