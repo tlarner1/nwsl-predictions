@@ -31,6 +31,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -50,7 +51,7 @@ SOCCERDONNA_URL = "https://www.soccerdonna.de/en/nwsl/letztetransfers/wettbewerb
 CLUB_NEWS_SOURCES = {
     "Angel City FC":          ("html", "https://angelcity.com/news"),
     "Bay FC":                 ("html", "https://bayfc.com/press-releases/"),
-    "Boston Legacy FC":       ("rss",  "https://news.google.com/rss/search?q=site:bostonlegacyfc.com+when:30d&hl=en-US&gl=US&ceid=US:en"),
+    "Boston Legacy FC":       ("rss",  "https://bostonlegacyfc.com/blogs/players.atom"),
     "Chicago Stars FC":       ("rss",  "https://news.google.com/rss/search?q=site:chicagostars.com+when:30d&hl=en-US&gl=US&ceid=US:en"),
     "Denver Summit FC":       ("html", "https://www.denversummitfc.com/news"),
     "Houston Dash":           ("html", "https://www.houstondynamofc.com/houstondash/news/"),
@@ -111,20 +112,70 @@ COLLEGE_KEYWORDS = (
     "fighting irish", "longhorns", "gators", "wolverines", "huskies",
     "trojans", "wildcats", "bulldogs", "tigers", "scott gallagher",
     "ecnl", "academy", "high school", "u19", "u18", "u-18", "u17",
+    "all-american", "mac hermann", "ncaa", "big ten", "big 12", "buckeyes",
+    "buffaloes", "spartans", "hokies", "demon deacons", "blue devils",
 )
 
-TIER1_LEAGUES = ("women's super league", "wsl", "barclays wsl")
-TIER2_LEAGUES = (
+TIER1_LEAGUES = (
+    "women's super league", "wsl", "barclays wsl",
     "liga f", "primera división femenina", "première ligue", "division 1 féminine",
-    "frauen-bundesliga", "bundesliga", "serie a",
+    "frauen-bundesliga",
+)
+TIER2_LEAGUES = (
+    "bundesliga", "serie a", "liga mx femenil", "liga mx", "brasileir",
+    "damallsvenskan", "toppserien", "eredivisie", "northern super league", "nsl",
 )
 
+# Maps normalized club/EOS/married-name/nickname variants -> exact asa_player_lookup.csv asa_name.
+# Note: single-word keys are used ONLY for EOS roster entry matching, never headline matching.
 NAME_ALIASES = {
     "mimi alidou": "Marie-Yasmine Alidou",
     "didi haracic": "Dijana Haracic",
     "alex loera": "Alexis Loera",
-    "mal swanson": "Mallory Swanson",
+    "mallory swanson": "Mal Swanson",
     "maddie dahlien": "Madeline Dahlien",
+    "katie stengel": "Katie Lampson",
+    "casey phair": "Phair Casey Yu-Jin",
+    "savy king": "Savannah King",
+    "sveindis jonsdottir": "Sveindís Jane Jónsdóttir",
+    "alex pfeiffer": "Alexandra Pfeiffer",
+    "aissata": "Aissata Traore",
+    "lais araujo": "Lais Dos Santos Araujo",
+    "nicki hernandez": "Nicolette Hernández",
+    "amanda gutierres": "Amanda Santos",
+    "kat rader": "Katherine Rader",
+    "danny colaprico": "Danielle Colaprico",
+    "lorena": "Lorena Silva",
+    "izzy rodriguez": "Isabel Rodriguez",
+    "laney rouse": "Elaine Rouse",
+    "katie scott": "Katharine Scott",
+    "itala gemelli": "Ana Paula Pedrero",
+    "mak whitham": "Mckenna Whitham",
+    "payton crawford": "Payton Linnehan",
+    "vilde boe risa": "Vilde Risa",
+    "bia": "Bia Gomes",
+    "erica meg parkinson": "Érica Parkinson",
+    "oihane": "Oihane Hernández",
+    "maitane": "Maitane López",
+    "ma vignola": "Mary Vignola",
+    "maddie prohaska": "Madison Prohaska",
+    "macy philippus": "Macy Blackburn",
+    "kiki pickett": "Kiara Pickett",
+    "mimi van zanten": "Amelia Van Zanten",
+    "lia godfrey": "Lia Eugenia Godfrey",
+    "sofia cedeno": "Sofía Caicedo",
+    "sam meza": "Samantha Meza",
+    "miyabi": "Moriya Miyabi",
+    "narumi": "Narumi Miura",
+    "dayana pierrelouis": "Dayana Louis",
+    "tamara bolt": "Tamara",
+    "ivy younce": "Ivy Garner",
+    "maddie dimaria": "Maddie Dimaria",
+    "maddie moreau": "Madeline Moreau",
+    "bianca stgeorges": "Bianca St. Georges",
+    "sammy smith": "Samantha Smith",
+    "samantha angel": "Samantha Cary",
+    "sam angel": "Samantha Cary",
 }
 
 STAFF_EXCLUSIONS = (
@@ -147,7 +198,8 @@ STRONG_MOVE_RE = re.compile(
     r"trad(?:e|es|ed|ing)|transfer(?:s|red|ring)?|retir(?:e|es|ed|ing|ement)|"
     r"extend(?:s|ed|ing)?|extension(?:s)?|new contract(?:s)?|contract option(?:s)?|"
     r"free agen(?:t|ts|cy)|mutually|part(?:s|ed|ing)? ways|depart(?:s|ed|ing|ure)|"
-    r"loan(?:s|ed|ing)?)\b"
+    r"loan(?:s|ed|ing)?|send(?:s|ing)?|sent|deal(?:s|t|ing)?)\b"
+    r"|\bsecur(?:e|es|ed|ing)\b.+\bthrough\s+20\d{2}\b"
 )
 
 CLUB_RETURN_TARGETS = sorted(
@@ -238,18 +290,29 @@ def canonical_name(name: str) -> str:
     return NAME_ALIASES.get(norm_key(cleaned), cleaned)
 
 
-def fetch_url(url: str, timeout: int = 18) -> str:
-    """Fetch URL via urllib, falling back to curl --http1.1 for picky servers."""
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="ignore")
-    except Exception:
-        res = subprocess.run(
-            ["curl", "-fsSL", "--http1.1", "-A", USER_AGENT, "--max-time", str(timeout), url],
-            capture_output=True, text=True, check=True,
-        )
-        return res.stdout
+def fetch_url(url: str, timeout: int = 18, retries: int = 2) -> str:
+    """Fetch URL via urllib with retry backoff, falling back to curl (HTTP/2 then HTTP/1.1)."""
+    last_exc: Exception | None = None
+    backoffs = (1.0, 2.5)
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", errors="ignore")
+        except Exception as exc:
+            last_exc = exc
+        for extra_flags in ((), ("--http1.1",)):
+            try:
+                res = subprocess.run(
+                    ["curl", "-fsSL", *extra_flags, "-A", USER_AGENT, "--max-time", str(timeout), url],
+                    capture_output=True, text=True, check=True,
+                )
+                return res.stdout
+            except Exception as exc:
+                last_exc = exc
+        if attempt < retries:
+            time.sleep(backoffs[min(attempt, len(backoffs) - 1)])
+    raise last_exc if last_exc is not None else RuntimeError(f"Failed to fetch {url}")
 
 
 def load_asa_lookup(asa_path: str | None) -> dict[str, dict]:
@@ -545,21 +608,40 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
 # ==============================================================================
 
 def _extract_tag_href(tag, base_url: str) -> str:
-    href = ""
+    def _clean_href(raw: str) -> str:
+        raw = (raw or "").strip()
+        if not raw or raw.startswith("#") or raw.lower().startswith("javascript:"):
+            return ""
+        return urllib.parse.urljoin(base_url, raw) if base_url else raw
+
     if tag.name == "a":
-        href = tag.get("href") or ""
-    else:
-        a = tag.find("a", href=True)
-        if a:
-            href = a.get("href") or ""
-        else:
-            parent_a = tag.find_parent("a", href=True)
-            if parent_a:
-                href = parent_a.get("href") or ""
-    href = href.strip()
-    if not href or href.startswith("#") or href.lower().startswith("javascript:"):
-        return ""
-    return urllib.parse.urljoin(base_url, href) if base_url else href
+        return _clean_href(tag.get("href") or "")
+    a = tag.find("a", href=True)
+    if a:
+        return _clean_href(a.get("href") or "")
+    parent_a = tag.find_parent("a", href=True)
+    if parent_a:
+        return _clean_href(parent_a.get("href") or "")
+
+    # Check nearest card container (e.g. Bay FC <li><h3>Title</h3>...<a href="...">Read more</a></li>)
+    card = tag.find_parent(["li", "article"])
+    if card is None and tag.parent is not None and tag.parent.name == "div":
+        card = tag.parent
+    if card is not None:
+        uniq = []
+        seen_h = set()
+        for ca in card.find_all("a", href=True):
+            h = _clean_href(ca.get("href") or "")
+            if not h or h in seen_h:
+                continue
+            hl = h.lower()
+            if any(skip in hl for skip in ("/tag/", "/category/", "/author/", "mailto:", "twitter.com", "facebook.com", "instagram.com")):
+                continue
+            seen_h.add(h)
+            uniq.append(h)
+        if len(uniq) == 1:
+            return uniq[0]
+    return ""
 
 
 def _extract_date_from_url(url: str) -> str:
@@ -616,10 +698,18 @@ def _extract_date_from_article_html(article_html: str) -> str:
     return ""
 
 
+def _clean_article_url_key(url: str) -> str:
+    if not url or "news.google.com" in url:
+        return ""
+    parsed = urllib.parse.urlsplit(url)
+    return f"{parsed.scheme}://{parsed.netloc}{parsed.path}".rstrip("/").lower()
+
+
 def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base_url: str = "") -> list[dict]:
-    """Return list of {title, date_str, url, inline_html} from an RSS feed or HTML news page."""
+    """Return list of {title, date_str, url, inline_html} from an RSS/Atom feed or HTML news page."""
     items = []
-    seen = set()
+    seen_titles = set()
+    seen_urls: dict[str, int] = {}
 
     if kind == "rss":
         import xml.etree.ElementTree as ET
@@ -631,18 +721,23 @@ def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base
             tag_local = item.tag.split("}")[-1].lower()
             if tag_local not in ("item", "entry"):
                 continue
-            title_txt, pub_txt, link_txt, encoded_txt, desc_txt = "", "", "", "", ""
+            title_txt, pub_txt, link_txt, encoded_txt, content_txt, desc_txt = "", "", "", "", "", ""
             for child in item:
                 ctag = child.tag.split("}")[-1].lower()
                 if ctag == "title" and not title_txt:
                     title_txt = child.text or ""
                 elif ctag in ("pubdate", "published", "updated") and not pub_txt:
                     pub_txt = child.text or ""
-                elif ctag == "link" and not link_txt:
-                    link_txt = (child.text or "").strip() or (child.attrib.get("href") or "").strip()
+                elif ctag == "link":
+                    href = (child.attrib.get("href") or "").strip()
+                    rel = (child.attrib.get("rel") or "alternate").lower()
+                    if not link_txt and ((child.text or "").strip() or (href and rel == "alternate")):
+                        link_txt = (child.text or "").strip() or href
                 elif ctag == "encoded" and not encoded_txt:
                     encoded_txt = child.text or ""
-                elif ctag in ("content", "description", "summary") and not desc_txt:
+                elif ctag == "content" and not content_txt:
+                    content_txt = child.text or ""
+                elif ctag in ("description", "summary") and not desc_txt:
                     desc_txt = child.text or ""
             title = html_lib.unescape(re.sub(r"\s+", " ", title_txt)).strip()
             title = re.sub(r"\s+-\s+[^-]+$", "", title).strip()
@@ -662,13 +757,13 @@ def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base
                             continue
                         d_str = parsed_dt.isoformat()
             key = title.lower()
-            if title and key not in seen:
-                seen.add(key)
+            if title and key not in seen_titles:
+                seen_titles.add(key)
                 items.append({
                     "title": title,
                     "date_str": d_str,
                     "url": link_txt,
-                    "inline_html": encoded_txt or desc_txt,
+                    "inline_html": encoded_txt or content_txt or desc_txt,
                 })
             if len(items) >= 25:
                 break
@@ -678,6 +773,7 @@ def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base
     soup = BeautifulSoup(body, "html.parser")
     for tag in soup.find_all(["h1", "h2", "h3", "h4", "a"]):
         txt = html_lib.unescape(re.sub(r"\s+", " ", tag.get_text(" ", strip=True))).strip()
+        txt = re.sub(r"^News\s+Release\s+", "", txt, flags=re.I).strip()
         if not (22 <= len(txt) <= 180):
             continue
         href = _extract_tag_href(tag, base_url)
@@ -723,8 +819,18 @@ def extract_articles_from_source(kind: str, body: str, since_date: dt.date, base
                     except ValueError:
                         pass
         key = txt.lower()
-        if key not in seen:
-            seen.add(key)
+        ukey = _clean_article_url_key(href)
+        if ukey and ukey in seen_urls:
+            prev = items[seen_urls[ukey]]
+            if not prev["date_str"] and d_str:
+                prev["date_str"] = d_str
+            if len(txt) < len(prev["title"]) and len(txt) >= 22:
+                prev["title"] = txt
+            continue
+        if key not in seen_titles:
+            seen_titles.add(key)
+            if ukey:
+                seen_urls[ukey] = len(items)
             items.append({
                 "title": txt,
                 "date_str": d_str,
@@ -816,6 +922,10 @@ def _split_sentences(text: str) -> list[str]:
         s = s.replace("<DOT>", ".").strip()
         if not s:
             continue
+        # Keep colon-introduced semicolon lists intact (e.g. "...free agency: goalkeeper X; defender Y; and forwards Z.")
+        if re.search(r":\s*[^.!?]*;", s):
+            out.append(s)
+            continue
         # Split contrast clauses ("..., while ...", "...; ...") so ML and SEI in one sentence stay separate
         for sub in re.split(r";\s+|,\s+(?:while|whereas)\s+", s):
             sub = sub.strip()
@@ -882,11 +992,10 @@ def _extract_players_from_clause(
                 "position": inferred_pos or default_pos,
             })
 
-    # 1) Match known ASA players in head_part
+    # 1) Match known ASA players (plus multi-word aliases) in head_part
     norm_head = norm_key(head_part)
     for pkey, rec in asa_names:
         if re.search(rf"\b{re.escape(pkey)}\b", norm_head):
-            # Find nearest preceding position word if any
             pos_hint = None
             m_pos = re.search(
                 rf"\b({'|'.join(sorted(POS_WORDS, key=len, reverse=True))})\b(?:\s+and\s+captain)?\s+[^,.;]*\b{re.escape(rec['asa_name'].split()[0])}\b",
@@ -896,6 +1005,11 @@ def _extract_players_from_clause(
             if m_pos:
                 pos_hint = POS_WORDS.get(m_pos.group(1).lower())
             add_hit(rec["asa_name"], pos_hint)
+
+    for alias_key, canon_name in NAME_ALIASES.items():
+        if len(alias_key.split()) >= 2 and len(alias_key) >= 7:
+            if re.search(rf"\b{re.escape(alias_key)}\b", norm_head):
+                add_hit(canon_name)
 
     # 2) Match position-prefixed names (handles non-ASA players like "goalkeeper Kaylie Collins",
     #    "forward Emma Gaines-Ramos", "DiDi Haračić", "Defenders Mallie McKenzie and Isabella Obaze")
@@ -914,11 +1028,11 @@ def _extract_players_from_clause(
         if m.group(3):
             add_hit(m.group(3), pos_code)
 
-    # 3) Match comma/and-separated player lists after ":", "include", or "are"
+    # 3) Match comma/semicolon/and-separated player lists after ":", "include", or "are"
     list_m = re.search(r"(?::|\binclude\b|\bare\b)\s+(.+)$", head_part)
     if list_m:
         tail = re.split(r"\b(?:will|are|were|have|who|as\s+they|whose|after|following)\b", list_m.group(1), maxsplit=1)[0]
-        chunks = re.split(r"\s*,\s*|\s+and\s+", tail)
+        chunks = re.split(r"\s*[;,]\s*|\s+and\s+", tail)
         for chunk in chunks:
             chunk = chunk.strip(" ,.;:*")
             if not chunk:
@@ -935,10 +1049,18 @@ def _extract_players_from_clause(
     return results
 
 
+_INLINE_ROSTER_SPLIT_RE = re.compile(
+    r"\s+(?=(?:Goalkeepers?|Defenders?|Midfielders?|Forwards?)\s*(?:\(\d+\))?\s*[:\-–—])",
+    re.I,
+)
+
+
 def _extract_eos_blocks(article_html: str) -> list[str]:
     soup = BeautifulSoup(article_html, "html.parser")
     for tag in soup.find_all(["nav", "header", "footer", "aside", "script", "style", "form", "noscript", "svg"]):
         tag.decompose()
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
 
     container = None
     for sel in ("article", "main"):
@@ -951,18 +1073,34 @@ def _extract_eos_blocks(article_html: str) -> list[str]:
 
     blocks = []
     seen_txt = set()
-    for el in container.find_all(["h1", "h2", "h3", "h4", "p", "li", "div"]):
-        if el.name == "div" and el.find(["p", "li", "h1", "h2", "h3", "h4", "div"]):
-            continue
-        txt = html_lib.unescape(re.sub(r"\s+", " ", el.get_text(" ", strip=True))).strip()
-        if not txt or len(txt) < 12:
-            continue
-        tl = txt.lower()
-        if any(tl.startswith(stop) for stop in EOS_BOILERPLATE_STOP):
+    stop_hit = False
+    for el in container.find_all(["h1", "h2", "h3", "h4", "p", "li", "tr", "div"]):
+        if stop_hit:
             break
-        if txt not in seen_txt:
-            seen_txt.add(txt)
-            blocks.append(txt)
+        if el.name == "div" and el.find(["p", "li", "tr", "h1", "h2", "h3", "h4", "div"]):
+            continue
+        if el.name == "tr":
+            raw_txt = html_lib.unescape(" | ".join(c.get_text("", strip=True) for c in el.find_all(["th", "td"])))
+        else:
+            raw_txt = html_lib.unescape(el.get_text(""))
+        for line in raw_txt.splitlines():
+            line = re.sub(r"\s+", " ", line).strip()
+            if not line or len(line) < 8:
+                continue
+            tl = line.lower()
+            if any(tl.startswith(stop) for stop in EOS_BOILERPLATE_STOP):
+                stop_hit = True
+                break
+            # Split inline multi-group roster lines (e.g. "Goalkeepers (3): ... Defenders (6): ...")
+            if len(re.findall(r"\b(?:Goalkeepers?|Defenders?|Midfielders?|Forwards?)\s*(?:\(\d+\))?\s*[:\-–—]", line, re.I)) >= 2:
+                parts = _INLINE_ROSTER_SPLIT_RE.split(line)
+            else:
+                parts = [line]
+            for part in parts:
+                part = part.strip()
+                if part and len(part) >= 8 and part not in seen_txt:
+                    seen_txt.add(part)
+                    blocks.append(part)
     return blocks
 
 
@@ -977,6 +1115,8 @@ def parse_eos_roster_article(
 ) -> tuple[list[dict], list[str]]:
     """
     Parse an End-of-Season Roster Update / Roster Decisions article body.
+    Reconciles contracted roster lists against the club's 2026 ASA baseline to catch
+    mid-season departures/retirements and prior-year SEI/maternity returns.
     Returns (candidate_moves, review_notes).
     """
     moves = []
@@ -986,7 +1126,11 @@ def parse_eos_roster_article(
         return moves, review_notes
 
     roster_line_re = re.compile(
-        r"^(goalkeepers?|defenders?|midfielders?|forwards?)\s*(?:\(\d+\))?\s*[:\-–]\s*(.+)$",
+        r"^(goalkeepers?|defenders?|midfielders?|forwards?)\s*(?:\(\d+\))?\s*[:\-–—]\s*(.+)$",
+        re.I,
+    )
+    under_contract_re = re.compile(
+        r"^(.+?)\s+[-–—]\s+under contract\b",
         re.I,
     )
     pos_hdr_map = {
@@ -997,40 +1141,80 @@ def parse_eos_roster_article(
     }
 
     seen_emitted = set()
+    emitted_non_dep_keys = set()
+    parsed_contracted: list[dict] = []
+    parsed_groups = set()
+    under_contract_bullets = 0
+    in_under_contract_section = False
 
     def emit(move: dict):
+        pk = norm_key(move.get("player_name", ""))
         key = (
             move.get("action"),
             move.get("move_type"),
-            norm_key(move.get("player_name", "")),
+            pk,
             move.get("from_team"),
             move.get("to_team"),
         )
         if key not in seen_emitted:
             seen_emitted.add(key)
+            if move.get("move_type") in {"SEI_OUT", "LOAN_OUT", "NWSL_TRANSFER"}:
+                emitted_non_dep_keys.add(pk)
             moves.append(move)
 
+    def record_contracted_entry(raw_entry: str, grp_pos: str):
+        tags = [t.strip().lower() for t in re.findall(r"\(([^)]+)\)", raw_entry)]
+        has_star = "*" in raw_entry
+        raw_name = re.sub(r"\([^)]*\)", "", raw_entry).strip(" ,.;:*")
+        if not raw_name:
+            return
+        canon = canonical_name(raw_name)
+        ckey = norm_key(canon)
+        asa_hit = asa_lkp.get(ckey)
+        pname = asa_hit["asa_name"] if asa_hit else canon
+        pkey = norm_key(pname)
+
+        tag_blob = " ".join(tags)
+        has_sei = bool(re.search(r"\bsei\b|season-ending injury", tag_blob))
+        has_ml = bool(re.search(r"\bml\b|maternity", tag_blob))
+        has_loan = bool(re.search(r"\bloan\b", tag_blob)) or has_star
+
+        parsed_contracted.append({
+            "pkey": pkey,
+            "raw_key": norm_key(raw_name),
+            "player_name": pname,
+            "grp_pos": grp_pos,
+            "has_sei": has_sei,
+            "has_ml": has_ml,
+            "has_loan": has_loan,
+        })
+
+        # Note: (SEI) on EOS roster lists usually indicates 2026 end-of-season status,
+        # not necessarily missing all of 2027 — flag for review rather than auto-removing.
+        if has_sei:
+            review_notes.append(f"{pname} (2026 SEI)")
+        elif has_ml:
+            review_notes.append(f"{pname} (ML)")
+
     for blk in blocks:
+        blk_low = blk.lower()
+        if "under contract" in blk_low and blk.endswith(":"):
+            in_under_contract_section = True
+            continue
+
         m_roster = roster_line_re.match(blk)
         if m_roster:
             grp_pos = pos_hdr_map.get(m_roster.group(1).lower(), "CM")
+            parsed_groups.add(grp_pos)
             entries = _split_outside_parens(m_roster.group(2))
             for entry in entries:
-                tags = [t.strip().lower() for t in re.findall(r"\(([^)]+)\)", entry)]
-                raw_name = re.sub(r"\([^)]*\)", "", entry).strip(" ,.;:*")
-                if not raw_name:
-                    continue
-                canon = canonical_name(raw_name)
-                asa_hit = asa_lkp.get(norm_key(canon))
-                pname = asa_hit["asa_name"] if asa_hit else canon
+                record_contracted_entry(entry, grp_pos)
+            continue
 
-                # Note: (SEI) on EOS roster lists usually indicates 2026 end-of-season status,
-                # not necessarily missing all of 2027 — flag for review rather than auto-removing.
-                tag_blob = " ".join(tags)
-                if "sei" in tags or "season-ending injury" in tag_blob:
-                    review_notes.append(f"{pname} (2026 SEI)")
-                elif "ml" in tags or "maternity" in tag_blob:
-                    review_notes.append(f"{pname} (ML)")
+        m_uc = under_contract_re.match(blk)
+        if m_uc and (in_under_contract_section or under_contract_bullets >= 1 or len(m_uc.group(1).split()) <= 4):
+            under_contract_bullets += 1
+            record_contracted_entry(m_uc.group(1), "CM")
             continue
 
         # Prose paragraphs
@@ -1114,7 +1298,261 @@ def parse_eos_roster_article(
                     "notes": f"{date_tag} | {title}: {reason} ({club} official)",
                 })
 
+    # Reconcile full official contracted roster against the club's 2026 ASA baseline
+    contracted_keys = {p["pkey"] for p in parsed_contracted} | {p["raw_key"] for p in parsed_contracted}
+    has_full_roster = (
+        (len(parsed_groups) >= 4 and len(contracted_keys) >= 14)
+        or (under_contract_bullets >= 14)
+    )
+    if has_full_roster:
+        # 1) Any 2026 ASA player for this club missing from the contracted roster -> DEPARTURE
+        for pkey, rec in asa_lkp.items():
+            if str(rec.get("last_season")) != "2026" or rec.get("last_team") != club:
+                continue
+            if pkey in contracted_keys or pkey in emitted_non_dep_keys:
+                continue
+            emit({
+                "action": "UPSERT",
+                "player_name": rec["asa_name"],
+                "move_type": "DEPARTURE",
+                "from_team": club,
+                "position": rec.get("asa_pos") or "CM",
+                "move_date": date_tag,
+                "date_inferred": date_inferred,
+                "notes": f"{date_tag} | {title}: not on official contracted roster ({club} official)",
+            })
+
+        # 2) Active contracted players whose last ASA season with this club was < 2026 -> SEI_RETURN
+        for entry in parsed_contracted:
+            if entry["has_sei"] or entry["has_ml"] or entry["has_loan"]:
+                continue
+            asa_hit = asa_lkp.get(entry["pkey"])
+            if not asa_hit:
+                continue
+            if asa_hit.get("last_team") != club or str(asa_hit.get("last_season")) == "2026":
+                continue
+            try:
+                last_min = int(float(asa_hit.get("last_min") or 0))
+            except (ValueError, TypeError):
+                last_min = 0
+            # Skip low-minute backup GKs to avoid cluttering moves ledger with 0-min 2026 reserves
+            if (asa_hit.get("asa_pos") or entry["grp_pos"]) == "GK" and last_min < 450:
+                continue
+            emit({
+                "action": "UPSERT",
+                "player_name": asa_hit["asa_name"],
+                "move_type": "SEI_RETURN",
+                "to_team": club,
+                "position": asa_hit.get("asa_pos") or entry["grp_pos"],
+                "move_date": date_tag,
+                "date_inferred": date_inferred,
+                "notes": f"{date_tag} | {title}: returning from prior-season absence, active on contracted roster ({club} official)",
+            })
+
     return moves, review_notes
+
+
+_SIGNING_HEADLINE_EXCLUSIONS = (
+    "re-sign", "extend", "extension", "new contract", "roster spot",
+    "allocation money", "transfer funds", "draft pick", "multiple", "players",
+    "trio", "pair", "two ", "three ", "four ", "five ", "short-term",
+    "injury replacement", "national team replacement", "trialist", "preseason",
+    "coach", "director", "manager", "loan", "roster update", "roster decision",
+)
+
+_COLLEGE_BODY_SIGNALS = (
+    "collegiate", "university of ", "mac hermann", "all-american", "ncaa",
+    "big ten", "big 12", "acc ", "sec ", "pac-12", "college",
+    "tar heels", "cardinal", "buckeyes", "buffaloes", "spartans", "cavaliers",
+    "bruins", "seminoles", "nittany lions", "fighting irish", "longhorns",
+    "gators", "wolverines", "huskies", "trojans", "wildcats", "bulldogs",
+    "tigers", "hokies", "demon deacons", "blue devils", "ohio state",
+    "michigan state", "penn state", "florida state", "north carolina",
+)
+
+_INTL_BODY_SIGNALS = (
+    "liga mx", "brasileir", "flamengo", "cruz azul", "corinthians", "palmeiras",
+    "barclays wsl", "women's super league", "wsl", "liga f", "première ligue",
+    "division 1 féminine", "frauen-bundesliga", "bundesliga", "serie a",
+    "damallsvenskan", "toppserien", "eredivisie", "a-league",
+    "northern super league", "international transfer", "transfer fee",
+    "asec mimosas", "amazone fap", "sd eibar", "psv", "juventus", "chelsea",
+    "arsenal", "liverpool", "lyon", "psg", "paris saint-germain", "benfica",
+)
+
+
+def _extract_signing_name_from_headline(title: str) -> tuple[str | None, str | None]:
+    """Extract (player_name, pos_hint) from a single-player incoming signing headline."""
+    # Narrow to text after the signing verb, stopping before destination/contract suffixes
+    m_verb = re.search(r"\b(?:signs?|acquires?|adds?)\b\s+(.+)$", title, re.I)
+    if not m_verb:
+        return None, None
+    tail = m_verb.group(1)
+    tail = re.split(r"\s+\b(?:from|to|through|for|on|in|ahead)\b\s+", tail, maxsplit=1, flags=re.I)[0].strip()
+    pos_hint = infer_pos_from_text(tail)
+
+    name_tok = r"[A-Z\u00C0-\u024F][^\W\d_]*(?:['’.\-][^\W\d_]+)*"
+    particle = r"(?:da|de|del|di|do|dos|la|le|van|von)"
+    # Grab the trailing 2-3 capitalized words (handles "San Jose Native Midfielder América Frías",
+    # "Ohio State Captain Ava Bramblett", "Big 12 Defender of the Year Faith Leyba", etc.)
+    m_name = re.search(rf"({name_tok}(?:\s+{particle})?\s+{name_tok}(?:\s+{name_tok})?)\s*$", tail)
+    if not m_name:
+        return None, pos_hint
+    cand = m_name.group(1).strip(" ,.;:*\"'")
+    # Trim leading descriptor/position word if captured as part of a 3-word match
+    words = cand.split()
+    pos_alt = "|".join(sorted(POS_WORDS.keys(), key=len, reverse=True))
+    while len(words) > 2 and words[0].lower() in (NON_PLAYER_NAME_WORDS | set(POS_WORDS.keys()) | {"year", "native", "brazilian", "mexican", "spanish", "english", "german", "french", "japanese", "colombian", "cameroonian", "ivorian", "italian", "swedish", "norwegian", "dutch", "canadian", "standout", "star", "veteran", "collegiate", "international", "captain", "defender", "midfielder", "forward", "goalkeeper", "striker", "winger", "fullback"}):
+        words.pop(0)
+    cand = " ".join(words)
+    if not _is_plausible_player_name(cand):
+        return None, pos_hint
+    return cand, pos_hint
+
+
+def _extract_usd_fee_from_text(text: str) -> int | None:
+    for m in re.finditer(r"\$\s*([\d.,]+)\s*(million|m|thousand|k)?\b", text, re.I):
+        start = max(0, m.start() - 60)
+        end = min(len(text), m.end() + 60)
+        ctx = text[start:end].lower()
+        if not any(k in ctx for k in ("fee", "transfer", "acquir", "paid", "record", "reportedly")):
+            continue
+        try:
+            num = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        unit = (m.group(2) or "").lower()
+        if unit in ("million", "m"):
+            num *= 1_000_000
+        elif unit in ("thousand", "k"):
+            num *= 1_000
+        if num >= 10_000:
+            return int(round(num))
+    return None
+
+
+def parse_non_asa_signing_article(
+    club: str,
+    title: str,
+    date_tag: str,
+    article_html: str,
+    asa_lkp: dict[str, dict],
+    date_inferred: bool = False,
+) -> dict | None:
+    """
+    Parse a single-player incoming COLLEGE or INTL_TRANSFER announcement for a player
+    not present in asa_player_lookup.csv. Returns a candidate move dict or None if uncertain.
+    """
+    tl = title.lower()
+    if any(ex in tl for ex in _SIGNING_HEADLINE_EXCLUSIONS):
+        return None
+    if not re.search(r"\b(?:signs?|acquires?|adds?)\b", tl):
+        return None
+
+    pname, pos_hint = _extract_signing_name_from_headline(title)
+    if not pname:
+        return None
+    if norm_key(canonical_name(pname)) in asa_lkp:
+        return None
+
+    blocks = _extract_eos_blocks(article_html) if article_html else []
+    lead_text = " ".join(blocks[:8]) if blocks else ""
+    combined = f"{title} {lead_text}"
+    comb_low = combined.lower()
+
+    # Safety guards: avoid re-signings, extensions, short-term deals, or intra-league NWSL moves
+    if any(k in comb_low for k in (
+        "contract extension", "re-signs", "re-signed", "signs a new contract",
+        "signed a new contract", "new contract with", "short-term",
+        "injury replacement", "national team replacement", "mutually exercised",
+    )):
+        return None
+    other_nwsl = [c for c in find_mentioned_clubs(title) if c != club]
+    if other_nwsl:
+        return None
+
+    pos = pos_hint or infer_pos_from_text(lead_text[:400]) or "CM"
+    # Refine defender -> CB if "defender of the year" or "center back"
+    if pos == "CB" or "center back" in comb_low or "centre back" in comb_low:
+        if pos_hint is None or pos_hint == "CB":
+            pos = "CB"
+
+    is_college = any(k in comb_low for k in _COLLEGE_BODY_SIGNALS)
+    has_intl_from = bool(re.search(r"\bfrom\s+[A-Z\u00C0-\u024F][^\W\d_]+(?:\s+[A-Z\u00C0-\u024F][^\W\d_]+){0,3}", title))
+    is_intl = (not is_college) and (has_intl_from or any(k in comb_low for k in _INTL_BODY_SIGNALS))
+
+    if is_college:
+        if any(k in comb_low for k in (
+            "first-team all-american", "1st-team all-american", "mac hermann",
+            "defender of the year", "offensive player of the year",
+            "midfielder of the year", "goalkeeper of the year", "player of the year",
+        )):
+            rookie_tier = 1
+        elif any(k in comb_low for k in (
+            "all-american", "all-big ten", "all-big 12", "all-acc", "all-sec",
+            "all-conference", "big ten", "big 12", "acc", "sec", "pac-12", "long-term",
+        )):
+            rookie_tier = 2
+        else:
+            rookie_tier = 3
+        return {
+            "action": "UPSERT",
+            "player_name": pname,
+            "move_type": "COLLEGE",
+            "to_team": club,
+            "position": pos,
+            "rookie_tier": rookie_tier,
+            "move_date": date_tag,
+            "date_inferred": date_inferred,
+            "notes": f"{date_tag} | {title} ({club} official)",
+        }
+
+    if is_intl:
+        age = None
+        m_age = re.search(r"\b(1[6-9]|2\d|3\d)-year-old\b", comb_low)
+        if m_age:
+            age = int(m_age.group(1))
+        fee_usd = _extract_usd_fee_from_text(combined)
+        league_tier = infer_league_tier(comb_low)
+        move = {
+            "action": "UPSERT",
+            "player_name": pname,
+            "move_type": "INTL_TRANSFER",
+            "to_team": club,
+            "position": pos,
+            "league_tier": league_tier,
+            "move_date": date_tag,
+            "date_inferred": date_inferred,
+            "notes": f"{date_tag} | {title} ({club} official)",
+        }
+        if age is not None:
+            move["age"] = age
+        if fee_usd is not None:
+            move["transfer_fee_usd"] = fee_usd
+        return move
+
+    return None
+
+
+def _build_headline_asa_index(asa_lkp: dict[str, dict]) -> list[tuple[str, dict]]:
+    """
+    Build (normalized_multiword_key, asa_record) pairs for headline matching.
+    Includes canonical ASA names AND multi-word NAME_ALIASES pointing to ASA records.
+    """
+    idx = []
+    seen = set()
+    for pkey, rec in asa_lkp.items():
+        if len(pkey.split()) >= 2 and len(pkey) >= 7:
+            idx.append((pkey, rec))
+            seen.add(pkey)
+    for alias_key, canon_name in NAME_ALIASES.items():
+        if alias_key in seen or len(alias_key.split()) < 2 or len(alias_key) < 7:
+            continue
+        rec = asa_lkp.get(norm_key(canon_name))
+        if rec:
+            idx.append((alias_key, rec))
+            seen.add(alias_key)
+    return idx
 
 
 def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tuple[list[dict], list[str]]:
@@ -1127,10 +1565,7 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
     today = dt.date.today().isoformat()
 
     # Build normalized-name -> asa_record index (2+ word names only, to avoid false matches on short 1-word names)
-    asa_names = [
-        (pkey, rec) for pkey, rec in asa_lkp.items()
-        if len(pkey.split()) >= 2 and len(pkey) >= 7
-    ]
+    asa_names = _build_headline_asa_index(asa_lkp)
 
     ok_clubs = 0
     for club, (kind, url) in CLUB_NEWS_SOURCES.items():
@@ -1143,9 +1578,27 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
 
         raw_articles = extract_articles_from_source(kind, body, since_date, base_url=url)
         move_articles = [a for a in raw_articles if is_move_headline(a["title"])][:15]
+
+        # Pre-resolve dates on dateless move articles (caching HTML so EOS/signing parsers reuse it)
+        resolved_articles = []
+        for art in move_articles:
+            article_url = art.get("url") or ""
+            if not art.get("date_str") and article_url and "news.google.com" not in article_url:
+                try:
+                    cached_html = fetch_url(article_url, timeout=15)
+                    art["_html"] = cached_html
+                    html_d = _extract_date_from_article_html(cached_html)
+                    if html_d:
+                        if dt.date.fromisoformat(html_d) < since_date:
+                            continue
+                        art["date_str"] = html_d
+                except Exception:
+                    pass
+            resolved_articles.append(art)
+
         # Process oldest -> newest (feeds/news pages list newest-first) so newer re-signings override older EOS lists
         move_articles = sorted(
-            enumerate(move_articles),
+            enumerate(resolved_articles),
             key=lambda pair: (pair[1].get("date_str") or "", -pair[0]),
         )
         move_articles = [a for _, a in move_articles]
@@ -1167,6 +1620,7 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
             d_str = art["date_str"]
             article_url = art.get("url") or ""
             inline_html = art.get("inline_html") or ""
+            cached_html = art.get("_html") or ""
             t_norm = norm_key(title)
             tl = title.lower()
             date_inferred = not bool(d_str)
@@ -1174,15 +1628,16 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
 
             # Multi-player End-of-Season Roster Update / Roster Decisions -> fetch & parse article body
             if is_eos_headline(title):
-                article_html = ""
-                if inline_html and len(BeautifulSoup(inline_html, "html.parser").get_text(" ", strip=True)) >= 400:
-                    article_html = inline_html
-                elif article_url and "news.google.com" not in article_url:
-                    try:
-                        article_html = fetch_url(article_url, timeout=15)
-                    except Exception as exc:
-                        club_unparsed.append(f"[{date_tag}] {title} (body fetch failed: {exc})")
-                        continue
+                article_html = cached_html
+                if not article_html:
+                    if inline_html and len(BeautifulSoup(inline_html, "html.parser").get_text(" ", strip=True)) >= 400:
+                        article_html = inline_html
+                    elif article_url and "news.google.com" not in article_url:
+                        try:
+                            article_html = fetch_url(article_url, timeout=15)
+                        except Exception as exc:
+                            club_unparsed.append(f"[{date_tag}] {title} (body fetch failed: {exc})")
+                            continue
 
                 if article_html:
                     if not d_str:
@@ -1206,11 +1661,15 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                     club_unparsed.append(f"[{date_tag}] {title}")
                 continue
 
-            # Match known ASA NWSL player(s) mentioned in headline
+            # Match known ASA NWSL player(s) (incl. multi-word aliases) mentioned in headline
             matched_asa = []
+            matched_pkeys = set()
             for pkey, rec in asa_names:
                 if re.search(rf"\b{re.escape(pkey)}\b", t_norm):
-                    matched_asa.append(rec)
+                    rkey = rec.get("player_key") or norm_key(rec["asa_name"])
+                    if rkey not in matched_pkeys:
+                        matched_pkeys.add(rkey)
+                        matched_asa.append(rec)
 
             if len(matched_asa) == 1:
                 rec = matched_asa[0]
@@ -1220,7 +1679,10 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                 other_clubs = [c for c in find_mentioned_clubs(title) if c != club]
 
                 # Case A: Re-signing / extension / option exercised with SAME club
-                if any(k in tl for k in ("extend", "extension", "new contract", "re-sign", "exercises option", "exercises mutual option", "exercises club option")):
+                if (
+                    any(k in tl for k in ("extend", "extension", "new contract", "re-sign", "exercises option", "exercises mutual option", "exercises club option"))
+                    or bool(re.search(r"\bsecur(?:e|es|ed|ing)\b.+\bthrough\s+20\d{2}\b", tl))
+                ):
                     if asa_team == club or not other_clubs:
                         record_club_move({
                             "action": "REMOVE_DEPARTURE",
@@ -1247,8 +1709,11 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                     continue
 
                 # Case C: Outgoing transfer / trade / mutual termination
-                if any(k in tl for k in ("mutually", "part ways", "termination", "departs", "permanently transfers", "transfers ", "trades ")):
-                    is_outgoing = any(k in tl for k in ("mutually", "part ways", "termination", "departs")) or bool(re.search(r"\b(?:transfers|trades)\b.+\bto\b", tl))
+                if any(k in tl for k in ("mutually", "part ways", "termination", "departs", "permanently transfers", "transfers ", "trades ", "sends ", "deals ")):
+                    is_outgoing = (
+                        any(k in tl for k in ("mutually", "part ways", "termination", "departs"))
+                        or bool(re.search(r"\b(?:transfers|trades|sends|deals)\b.+\bto\b", tl))
+                    )
                     if is_outgoing:
                         if other_clubs:
                             record_club_move({
@@ -1294,7 +1759,6 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                         })
                         continue
                     elif asa_team == club:
-                        # Re-signed with same club (e.g. "Orlando Pride signs goalkeeper McKinley Crone to a new contract")
                         record_club_move({
                             "action": "REMOVE_DEPARTURE",
                             "player_name": pname,
@@ -1303,6 +1767,24 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                             "date_inferred": date_inferred,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
+                        continue
+
+            elif len(matched_asa) == 0 and re.search(r"\b(?:signs?|acquires?|adds?)\b", tl):
+                if not any(ex in tl for ex in _SIGNING_HEADLINE_EXCLUSIONS):
+                    article_html = cached_html
+                    if not article_html:
+                        if inline_html and len(BeautifulSoup(inline_html, "html.parser").get_text(" ", strip=True)) >= 200:
+                            article_html = inline_html
+                        elif article_url and "news.google.com" not in article_url:
+                            try:
+                                article_html = fetch_url(article_url, timeout=15)
+                            except Exception:
+                                article_html = ""
+                    parsed_new = parse_non_asa_signing_article(
+                        club, title, date_tag, article_html, asa_lkp, date_inferred=date_inferred
+                    )
+                    if parsed_new is not None:
+                        record_club_move(parsed_new)
                         continue
 
             # Unparsed move headline -> log for visibility in Actions summary
