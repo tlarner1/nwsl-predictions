@@ -10,10 +10,11 @@ rebuilds automatically.
 Setup:
     pip install modal
     modal setup
-    modal secret create nwsl-predictions \\
+    modal secret create --force nwsl-predictions \\
       GITHUB_TOKEN=github_pat_... \\
       MOVES_XLSX_URL="https://docs.google.com/spreadsheets/d/.../export?format=xlsx" \\
-      DEPTH_CHART_URL="https://docs.google.com/spreadsheets/d/.../export?format=xlsx"
+      DEPTH_CHART_URL="https://docs.google.com/spreadsheets/d/.../export?format=xlsx" \\
+      GOOGLE_SERVICE_ACCOUNT_JSON="$(cat service-account.json)"
 
 Test & Deploy:
     modal run modal_pipeline.py --dry-run
@@ -92,7 +93,7 @@ image = (
         "zlib1g-dev",
         "libnode-dev",
     )
-    .pip_install("openpyxl", "beautifulsoup4")
+    .pip_install("openpyxl", "beautifulsoup4", "google-auth", "requests")
     .run_commands(f"DOWNLOAD_STATIC_LIBV8=1 Rscript -e {shlex.quote(_r_install_expr)}")
 )
 

@@ -28,9 +28,12 @@ Optional environment variables:
   GIT_BRANCH        Target branch when pushing (default: main)
   GIT_AUTHOR_NAME   Git commit author name (default: NWSL Model Bot)
   GIT_AUTHOR_EMAIL  Git commit author email
-  MOVES_XLSX_URL    Google Drive export URL for offseason moves workbook
-  DEPTH_CHART_URL   Google Drive export URL for depth chart overrides workbook
-  GITHUB_TOKEN      GitHub token used via GIT_ASKPASS when pushing
+  MOVES_XLSX_URL               Google Drive export URL for offseason moves workbook
+  DEPTH_CHART_URL              Google Drive export URL for depth chart overrides workbook
+  MOVES_DRIVE_FILE_ID          Optional Drive file ID/URL override for moves sync
+  DEPTH_CHART_DRIVE_FILE_ID    Optional Drive file ID/URL override for depth chart sync
+  GOOGLE_SERVICE_ACCOUNT_JSON  Service account key JSON (enables Drive API download & upload)
+  GITHUB_TOKEN                 GitHub token used via GIT_ASKPASS when pushing
 EOF
 }
 
@@ -66,43 +69,62 @@ GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-nwsl-model-bot@users.noreply.github.com}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-SYNCED_DEPTH_CHART=false
 MOVES_XLSX="model/${SEASON}_offseason_moves.xlsx"
 MOVES_CSV="model/${SEASON}_offseason_moves.csv"
 DEPTH_CHART_XLSX="model/${SEASON}_Projected_Depth_Charts.xlsx"
+MOVES_DRIVE_TARGET="${MOVES_DRIVE_FILE_ID:-${MOVES_XLSX_URL:-}}"
+DEPTH_CHART_DRIVE_TARGET="${DEPTH_CHART_DRIVE_FILE_ID:-${DEPTH_CHART_URL:-}}"
 
 PREV_MOVES_ARGS=()
 if [[ -f "$MOVES_XLSX" ]]; then
   cp "$MOVES_XLSX" "$TMP_DIR/committed_moves.xlsx"
   PREV_MOVES_ARGS=(--prev-xlsx "$TMP_DIR/committed_moves.xlsx")
 fi
+if [[ -f "$DEPTH_CHART_XLSX" ]]; then
+  cp "$DEPTH_CHART_XLSX" "$TMP_DIR/committed_depth_charts.xlsx"
+fi
+
+sync_from_drive() {
+  local label="$1"
+  local target_ref="$2"
+  local fallback_url="$3"
+  local dest_path="$4"
+  local snapshot_path="$5"
+  local tmp_dl="$TMP_DIR/dl_${label}.xlsx"
+
+  rm -f "$tmp_dl"
+  if [[ -n "${GOOGLE_SERVICE_ACCOUNT_JSON:-}" ]] && [[ -n "$target_ref" ]]; then
+    if "$PYTHON_BIN" model/sync_drive_file.py download --file "$target_ref" --out "$tmp_dl"; then
+      cp "$tmp_dl" "$snapshot_path"
+      mv "$tmp_dl" "$dest_path"
+      echo "Synced live ${dest_path} from Google Drive API."
+      return 0
+    else
+      echo "Warning: Google Drive API download failed for ${dest_path}." >&2
+    fi
+  fi
+
+  if [[ -n "$fallback_url" ]]; then
+    if curl -fsSL "$fallback_url" -o "$tmp_dl" && \
+       "$PYTHON_BIN" -c "import sys, zipfile; assert zipfile.is_zipfile(sys.argv[1])" "$tmp_dl" 2>/dev/null; then
+      cp "$tmp_dl" "$snapshot_path"
+      mv "$tmp_dl" "$dest_path"
+      echo "Synced live ${dest_path} from export URL."
+      return 0
+    else
+      echo "Warning: Export URL did not return a valid .xlsx for ${dest_path} (ensure Drive sharing is 'Anyone with the link: Viewer'). Using committed file." >&2
+    fi
+  else
+    echo "No Drive source configured for ${dest_path}; using committed file."
+  fi
+  return 0
+}
 
 # 1. Optional — Sync latest offseason moves workbook from Google Drive
-if [[ -n "${MOVES_XLSX_URL:-}" ]]; then
-  if curl -fsSL "$MOVES_XLSX_URL" -o "$TMP_DIR/moves_dl.xlsx" && \
-     "$PYTHON_BIN" -c "import sys, zipfile; assert zipfile.is_zipfile(sys.argv[1])" "$TMP_DIR/moves_dl.xlsx" 2>/dev/null; then
-    mv "$TMP_DIR/moves_dl.xlsx" "$MOVES_XLSX"
-    echo "Synced live ${MOVES_XLSX} from MOVES_XLSX_URL."
-  else
-    echo "Warning: MOVES_XLSX_URL did not return a valid .xlsx (ensure Drive sharing is 'Anyone with the link: Viewer'). Using committed file." >&2
-  fi
-else
-  echo "MOVES_XLSX_URL not set; using committed ${MOVES_XLSX}."
-fi
+sync_from_drive "moves" "$MOVES_DRIVE_TARGET" "${MOVES_XLSX_URL:-}" "$MOVES_XLSX" "$TMP_DIR/drive_moves.xlsx"
 
 # 2. Optional — Sync latest depth chart overrides workbook from Google Drive
-if [[ -n "${DEPTH_CHART_URL:-}" ]]; then
-  if curl -fsSL "$DEPTH_CHART_URL" -o "$TMP_DIR/depth_charts_dl.xlsx" && \
-     "$PYTHON_BIN" -c "import sys, zipfile; assert zipfile.is_zipfile(sys.argv[1])" "$TMP_DIR/depth_charts_dl.xlsx" 2>/dev/null; then
-    mv "$TMP_DIR/depth_charts_dl.xlsx" "$DEPTH_CHART_XLSX"
-    SYNCED_DEPTH_CHART=true
-    echo "Synced live ${DEPTH_CHART_XLSX} from DEPTH_CHART_URL."
-  else
-    echo "Warning: DEPTH_CHART_URL did not return a valid .xlsx (ensure Drive sharing is 'Anyone with the link: Viewer'). Using committed file." >&2
-  fi
-else
-  echo "DEPTH_CHART_URL not set; using committed ${DEPTH_CHART_XLSX}."
-fi
+sync_from_drive "depth_charts" "$DEPTH_CHART_DRIVE_TARGET" "${DEPTH_CHART_URL:-}" "$DEPTH_CHART_XLSX" "$TMP_DIR/drive_depth_charts.xlsx"
 
 # 3. Scrape latest NWSL offseason moves (FA Tracker + Soccerdonna + 16 Club Pages)
 if [[ "$SKIP_SCRAPE" == "false" ]] && [[ -f "$MOVES_XLSX" ]] && [[ -f "model/scrape_offseason_moves.py" ]]; then
@@ -139,6 +161,26 @@ fi
   --skip-png \
   "${OVERRIDES_ARGS[@]}"
 
+# 5b. Rebuild interactive 6-tab depth-chart workbook (preserving overrides) when changed
+RAW_DEPTH_CHART_XLSX="$TMP_DIR/outputs_latest/${SEASON}_Projected_Depth_Charts.xlsx"
+if [[ -f "$RAW_DEPTH_CHART_XLSX" ]] && [[ -f "model/build_interactive_depth_charts.py" ]]; then
+  BUILD_ARGS=(
+    --raw-xlsx "$RAW_DEPTH_CHART_XLSX"
+    --out-xlsx "$TMP_DIR/interactive_depth_charts.xlsx"
+    --season "$SEASON"
+    --only-if-changed
+  )
+  if [[ -f "$DEPTH_CHART_XLSX" ]]; then
+    BUILD_ARGS+=(--prev-xlsx "$DEPTH_CHART_XLSX")
+  fi
+  "$PYTHON_BIN" model/build_interactive_depth_charts.py "${BUILD_ARGS[@]}"
+  if [[ -f "$TMP_DIR/interactive_depth_charts.xlsx" ]]; then
+    mv "$TMP_DIR/interactive_depth_charts.xlsx" "$DEPTH_CHART_XLSX"
+    echo "Re-running override verification on refreshed ${DEPTH_CHART_XLSX}..."
+    "$RSCRIPT_BIN" model/test_depth_chart_overrides.R
+  fi
+fi
+
 # 6. Export JSON & Logos for GitHub Pages (docs/)
 "$RSCRIPT_BIN" model/export_web_json.R \
   --season="${SEASON}" \
@@ -146,17 +188,13 @@ fi
   --out-json=docs/data/model_data.json \
   --logos-dest=docs/assets/logos
 
-# 7. Commit & push updated website data & scraped moves (only when --push is passed)
+# 7. Commit & push updated website data, moves & depth charts (and sync back to Drive)
 if [[ "$PUSH" == "true" ]]; then
-  if [[ "$SYNCED_DEPTH_CHART" == "true" ]]; then
-    git checkout -- "$DEPTH_CHART_XLSX" 2>/dev/null || true
-  fi
-
   git config user.name "$GIT_AUTHOR_NAME"
   git config user.email "$GIT_AUTHOR_EMAIL"
 
   STAGE_PATHS=("docs/data/model_data.json")
-  for p in "docs/assets/logos" "$MOVES_XLSX" "$MOVES_CSV"; do
+  for p in "docs/assets/logos" "$MOVES_XLSX" "$MOVES_CSV" "$DEPTH_CHART_XLSX"; do
     if [[ -e "$p" ]]; then
       STAGE_PATHS+=("$p")
     fi
@@ -164,7 +202,7 @@ if [[ "$PUSH" == "true" ]]; then
   git add "${STAGE_PATHS[@]}"
 
   if git diff --cached --quiet; then
-    echo "No website or moves changes to commit."
+    echo "No website, moves, or depth-chart changes to commit."
   else
     git commit -m "chore: refresh NWSL model projections ($(date -u +'%Y-%m-%d %H:%M UTC'))"
 
@@ -185,6 +223,27 @@ EOF
       echo "Push rejected; pulling with rebase from origin/${GIT_BRANCH} and retrying..." >&2
       git pull --rebase origin "${GIT_BRANCH}"
       git push origin "HEAD:${GIT_BRANCH}"
+    fi
+  fi
+
+  # Sync refreshed workbooks back to Google Drive in-place (requires GOOGLE_SERVICE_ACCOUNT_JSON)
+  if [[ -n "${GOOGLE_SERVICE_ACCOUNT_JSON:-}" ]]; then
+    if [[ -n "$DEPTH_CHART_DRIVE_TARGET" ]] && [[ -f "$DEPTH_CHART_XLSX" ]]; then
+      if [[ ! -f "$TMP_DIR/drive_depth_charts.xlsx" ]] || ! cmp -s "$DEPTH_CHART_XLSX" "$TMP_DIR/drive_depth_charts.xlsx"; then
+        "$PYTHON_BIN" model/sync_drive_file.py upload --file "$DEPTH_CHART_DRIVE_TARGET" --src "$DEPTH_CHART_XLSX"
+      else
+        echo "Google Drive ${DEPTH_CHART_XLSX} is already up to date."
+      fi
+    fi
+
+    if [[ -n "$MOVES_DRIVE_TARGET" ]] && [[ -f "$MOVES_XLSX" ]]; then
+      if [[ ! -f "$TMP_DIR/drive_moves.xlsx" ]] || ! cmp -s "$MOVES_XLSX" "$TMP_DIR/drive_moves.xlsx"; then
+        if ! "$PYTHON_BIN" model/sync_drive_file.py upload --file "$MOVES_DRIVE_TARGET" --src "$MOVES_XLSX"; then
+          echo "Warning: Could not upload ${MOVES_XLSX} to Google Drive (share it with the service account as Editor to enable moves write-back)." >&2
+        fi
+      else
+        echo "Google Drive ${MOVES_XLSX} is already up to date."
+      fi
     fi
   fi
 else

@@ -586,6 +586,7 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
       proj_min       = budget,
       is_returning   = FALSE,
       role           = NA_character_,
+      min_override   = NA_real_,
       rating_source  = "Replacement"
     ))
   }
@@ -681,6 +682,7 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
       proj_min       = unfilled,
       is_returning   = FALSE,
       role           = "Replacement",
+      min_override   = NA_real_,
       rating_source  = "Replacement"
     )
     df <- bind_rows(df, repl_row)
@@ -1214,8 +1216,15 @@ compute_offseason_adjustments_from_moves <- function(asa_stats, target_season, m
     )
 
   all_depth_charts <- raw_depth_charts |>
-    select(team_name, pos_group, position, player_name, is_returning, prior_team_min, proj_min,
-           rating_g96, off_g96, def_g96, role, rating_source) |>
+    left_join(prev_alloc_mins, by = c("team_name", "player_id")) |>
+    mutate(
+      prior_min_norm = coalesce(as.numeric(prior_min_norm), prior_team_min),
+      prev_alloc_min = coalesce(as.numeric(prev_alloc_min), 0),
+      min_override   = if ("min_override" %in% names(raw_depth_charts)) suppressWarnings(as.numeric(min_override)) else NA_real_
+    ) |>
+    select(team_name, pos_group, position, player_name, is_returning, prior_team_min,
+           prior_min_norm, prev_alloc_min, proj_min, rating_g96, off_g96, def_g96,
+           role, min_override, rating_source) |>
     arrange(team_name, factor(pos_group, levels = c("GK", "CB", "FB", "MID", "FWD")), desc(proj_min))
 
   team_proj <- map_dfr(club_outputs, "summary") |>

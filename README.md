@@ -31,8 +31,11 @@ nwsl-predictions/
     ├── update_moves_sheet.py            # Safe idempotent moves updater (Python)
     ├── 2027_offseason_moves.xlsx        # Offseason tracker (Moves + Guide tabs)
     ├── 2027_offseason_moves.csv         # CSV mirror
-    ├── 2027_Projected_Depth_Charts.xlsx # Interactive depth-chart status & minute overrides
+    ├── 2027_Projected_Depth_Charts.xlsx # Interactive 6-tab depth-chart workbook (auto-refreshed)
+    ├── build_interactive_depth_charts.py # Rebuilds interactive 6-tab workbook from model output
+    ├── sync_drive_file.py               # Google Drive Service Account download & in-place upload
     ├── test_depth_chart_overrides.R     # Automated verification test for status overrides
+    ├── test_interactive_depth_charts.py # Formula, schema, and Drive sync unit tests
     └── asa_player_lookup.csv            # Canonical 2024–2026 ASA spelling & position lookup
 ```
 
@@ -58,21 +61,22 @@ nwsl-predictions/
    pip install modal
    modal setup
    ```
-4. **Create the `nwsl-predictions` Modal Secret:**
-   Save your GitHub PAT along with the optional Google Drive export URLs (`MOVES_XLSX_URL` and `DEPTH_CHART_URL`, shared as *"Anyone with the link (Viewer)"* so edits you make on Drive sync automatically on every run):
+4. **Create (or update) the `nwsl-predictions` Modal Secret:**
+   Save your GitHub PAT along with the optional Google Drive export URLs (`MOVES_XLSX_URL` and `DEPTH_CHART_URL`) and a Google Cloud Service Account JSON key (`GOOGLE_SERVICE_ACCOUNT_JSON`) so Modal both reads your edits and updates the Drive `.xlsx` files in-place after each run (share the Drive file(s) with the service account email as **Editor**):
    ```bash
-   modal secret create nwsl-predictions \
+   modal secret create --force nwsl-predictions \
      GITHUB_TOKEN="github_pat_..." \
      MOVES_XLSX_URL="https://docs.google.com/spreadsheets/d/1pdYAXnP3ghaFvERn-5LIz1OdFKLGuSqJ/export?format=xlsx" \
-     DEPTH_CHART_URL="https://docs.google.com/spreadsheets/d/15RmRM0F6_N7muFCh8tl6_33DgsJ3dV1O/export?format=xlsx"
+     DEPTH_CHART_URL="https://docs.google.com/spreadsheets/d/15RmRM0F6_N7muFCh8tl6_33DgsJ3dV1O/export?format=xlsx" \
+     GOOGLE_SERVICE_ACCOUNT_JSON="$(cat service-account.json)"
    ```
-   *(If you don't want Drive sync, omit `MOVES_XLSX_URL` and `DEPTH_CHART_URL`—the pipeline falls back to the files committed in `model/`.)*
+   *(If you omit `GOOGLE_SERVICE_ACCOUNT_JSON`, Modal still rebuilds and commits `model/2027_Projected_Depth_Charts.xlsx` to GitHub and reads public Drive export URLs if set.)*
 5. **Test and deploy the schedule:**
    ```bash
-   # Dry run on Modal (skips git commit/push)
+   # Dry run on Modal (skips git commit/push and Drive upload)
    modal run modal_pipeline.py --dry-run
 
-   # Live manual run on Modal (commits & pushes changes to main)
+   # Live manual run on Modal (commits & pushes changes to main + updates Drive)
    modal run modal_pipeline.py
 
    # Activate the twice-daily 9:00 AM & 5:00 PM America/Los_Angeles cron schedule
