@@ -50,27 +50,75 @@ def extract_drive_file_id(value: str) -> str:
     raise ValueError(f"Could not extract Google Drive file ID from URL: {s!r}")
 
 
+def _try_parse_json_obj(text: str) -> tuple[dict[str, Any] | None, str | None]:
+    try:
+        obj = json.loads(text, strict=False)
+        if isinstance(obj, str):
+            inner = obj.strip()
+            if inner.startswith("{"):
+                obj2 = json.loads(inner, strict=False)
+                if isinstance(obj2, dict):
+                    return obj2, None
+        if isinstance(obj, dict):
+            return obj, None
+        return None, f"parsed type {type(obj).__name__}, expected dict"
+    except json.JSONDecodeError as exc:
+        return None, f"{exc.msg} (line {exc.lineno}, col {exc.colno})"
+
+
 def _parse_service_account_info(raw_value: str) -> dict[str, Any]:
-    val = (raw_value or "").strip()
+    val = (raw_value or "").lstrip("\ufeff").strip()
     if not val:
         raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_JSON is empty.")
 
     candidate_path = Path(val)
     if "\n" not in val and len(val) < 512 and candidate_path.is_file():
-        return json.loads(candidate_path.read_text(encoding="utf-8"))
+        obj, err = _try_parse_json_obj(candidate_path.read_text(encoding="utf-8-sig"))
+        if obj is not None:
+            return obj
+        raise RuntimeError(f"Service account file could not be parsed as JSON object: {err}")
 
-    if val.startswith("{"):
-        return json.loads(val)
+    candidates = [val]
+    if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+        candidates.append(val[1:-1].strip())
+    if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+        candidates.append(val[1:-1].strip())
 
+    last_err: str | None = None
+    for cand in candidates:
+        obj, err = _try_parse_json_obj(cand)
+        if obj is not None:
+            return obj
+        if cand.startswith("{"):
+            last_err = err
+        if cand.startswith('{\\"') or '\\"' in cand[:20]:
+            unescaped = cand.replace('\\"', '"').replace("\\\\n", "\\n")
+            obj2, err2 = _try_parse_json_obj(unescaped)
+            if obj2 is not None:
+                return obj2
+            if last_err is None:
+                last_err = err2
+
+    # Try base64 decoding (stripping any embedded whitespace/newlines)
+    b64_cand = re.sub(r"\s+", "", candidates[-1])
     try:
-        decoded = base64.b64decode(val).decode("utf-8")
-        if decoded.lstrip().startswith("{"):
-            return json.loads(decoded)
+        decoded = base64.b64decode(b64_cand, validate=False).decode("utf-8", errors="ignore").lstrip("\ufeff").strip()
+        if decoded.startswith("{"):
+            obj, err = _try_parse_json_obj(decoded)
+            if obj is not None:
+                return obj
+            last_err = err
     except Exception:
         pass
 
+    diag = (
+        f"len={len(val)}, starts_brace={val.startswith('{')}, "
+        f"has_private_key={('private_key' in val)}, has_client_email={('client_email' in val)}"
+    )
+    if last_err:
+        diag += f", json_error={last_err}"
     raise RuntimeError(
-        "GOOGLE_SERVICE_ACCOUNT_JSON could not be parsed as JSON, base64-encoded JSON, or a readable file path."
+        f"GOOGLE_SERVICE_ACCOUNT_JSON could not be parsed as JSON, base64-encoded JSON, or a readable file path ({diag})."
     )
 
 

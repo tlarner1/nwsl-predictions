@@ -287,7 +287,7 @@ def _is_replacement_row(rec: dict[str, Any]) -> bool:
 
 
 def _extract_raw_payload(raw_xlsx: Path) -> dict[str, Any]:
-    wb = openpyxl.load_workbook(raw_xlsx, data_only=True, read_only=True)
+    wb = openpyxl.load_workbook(raw_xlsx, data_only=True, read_only=False)
     try:
         _, dc_raw = _read_sheet_dicts(wb, "Depth_Charts")
         _, ts_raw = _read_sheet_dicts(wb, "Team_Summary")
@@ -457,7 +457,7 @@ def _inspect_prev_workbook(prev_xlsx: Path | None) -> tuple[bool, str | None, di
     if prev_xlsx is None or not prev_xlsx.exists():
         return False, None, None
     try:
-        wb = openpyxl.load_workbook(prev_xlsx, data_only=False, read_only=True)
+        wb = openpyxl.load_workbook(prev_xlsx, data_only=False, read_only=False)
     except Exception:
         return False, None, None
 

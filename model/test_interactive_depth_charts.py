@@ -573,6 +573,65 @@ class TestInteractiveDepthCharts(unittest.TestCase):
         self.assertEqual(call_kwargs["headers"]["Content-Type"], sdf.XLSX_MIME)
         self.assertEqual(call_kwargs["data"], xlsx_bytes)
 
+    def test_dimensionless_raw_xlsx_and_sa_paste_variants(self) -> None:
+        import re as _re
+
+        # 1. Strip <dimension .../> tags from every worksheet XML (mimicking R openxlsx output)
+        raw_xlsx = self.tmp_path / "raw_with_dims.xlsx"
+        nodim_xlsx = self.tmp_path / "raw_no_dims.xlsx"
+        out_xlsx = self.tmp_path / "built_from_nodim.xlsx"
+        players, teams = _build_fixture_raw_xlsx(raw_xlsx)
+        with zipfile.ZipFile(raw_xlsx, "r") as zin, zipfile.ZipFile(nodim_xlsx, "w") as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename.startswith("xl/worksheets/sheet") and item.filename.endswith(".xml"):
+                    txt = data.decode("utf-8")
+                    txt = _re.sub(r"<dimension[^>]*/>", "", txt)
+                    data = txt.encode("utf-8")
+                zout.writestr(item, data)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = bidc.main(["--raw-xlsx", str(nodim_xlsx), "--out-xlsx", str(out_xlsx), "--season", "2027"])
+        self.assertEqual(rc, 0)
+        self.assertIn("UPDATED", buf.getvalue())
+        self.assertTrue(out_xlsx.exists())
+
+        wb = openpyxl.load_workbook(out_xlsx, data_only=False)
+        real_count = sum(1 for p in players if p["rating_source"] != "Replacement")
+        self.assertEqual(wb["Depth_Charts"].max_row, real_count + 1)
+        self.assertEqual(wb["Team_Summary"].max_row, len(teams) + 1)
+        wb.close()
+
+        # 2. Service account JSON paste variants: BOM, single-quoted, double-encoded, raw newline, escaped
+        sa_info = {
+            "type": "service_account",
+            "client_email": "bot@example.iam.gserviceaccount.com",
+            "private_key": "line1\nline2",
+        }
+        canonical = json.dumps(sa_info)
+        with_bom = "\ufeff  " + canonical + "\n"
+        single_quoted = "'" + canonical + "'"
+        double_encoded = json.dumps(canonical)
+        raw_newline = '{"type":"service_account","client_email":"bot@example.iam.gserviceaccount.com","private_key":"line1\nline2"}'
+        escaped = canonical.replace('"', '\\"')
+        b64_wrapped = base64.b64encode(canonical.encode("utf-8")).decode("ascii")
+        b64_wrapped = b64_wrapped[:20] + "\n" + b64_wrapped[20:]
+
+        for variant in (with_bom, single_quoted, double_encoded, raw_newline, escaped, b64_wrapped):
+            parsed = sdf._parse_service_account_info(variant)
+            self.assertEqual(parsed["client_email"], sa_info["client_email"])
+
+        # 3. Invalid value raises safe diagnostic without leaking value text
+        sentinel = "super_secret_token_value_12345"
+        with self.assertRaises(RuntimeError) as ctx:
+            sdf._parse_service_account_info(sentinel)
+        msg = str(ctx.exception)
+        self.assertNotIn(sentinel, msg)
+        self.assertIn("len=", msg)
+        self.assertIn("starts_brace=False", msg)
+        self.assertIn("has_private_key=False", msg)
+
 
 if __name__ == "__main__":
     unittest.main()
