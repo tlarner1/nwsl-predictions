@@ -589,6 +589,16 @@ class TestInteractiveDepthCharts(unittest.TestCase):
                     txt = _re.sub(r"<dimension[^>]*/>", "", txt)
                     data = txt.encode("utf-8")
                 zout.writestr(item, data)
+            # Mimic R openxlsx dangling drawing relationship bug that crashes openpyxl read_only=False
+            dangling_rels = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" '
+                'Target="../drawings/drawing1.xml"/>'
+                "</Relationships>"
+            )
+            zout.writestr("xl/worksheets/_rels/sheet1.xml.rels", dangling_rels)
 
         buf = io.StringIO()
         with redirect_stdout(buf):

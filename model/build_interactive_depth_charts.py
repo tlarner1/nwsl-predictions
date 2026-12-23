@@ -14,7 +14,10 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import math
+import posixpath
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -234,11 +237,133 @@ def _round_cmp(val: Any, ndigits: int = 8) -> Any:
     return s
 
 
-def _read_sheet_dicts(wb: openpyxl.Workbook, sheet_name: str) -> tuple[list[str], list[dict[str, Any]]]:
-    if sheet_name not in wb.sheetnames:
-        return [], []
-    ws = wb[sheet_name]
-    rows = list(ws.iter_rows(values_only=True))
+_OOXML_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_OOXML_REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+
+def _col_ref_to_idx(ref: str) -> int | None:
+    col = 0
+    seen = False
+    for ch in ref:
+        if "A" <= ch <= "Z":
+            col = col * 26 + (ord(ch) - ord("A") + 1)
+            seen = True
+        elif "a" <= ch <= "z":
+            col = col * 26 + (ord(ch) - ord("a") + 1)
+            seen = True
+        else:
+            break
+    return (col - 1) if seen else None
+
+
+def _parse_numeric_text(txt: str) -> int | float | str:
+    s = txt.strip()
+    if not s:
+        return ""
+    try:
+        if "." not in s and "e" not in s and "E" not in s:
+            return int(s)
+        return float(s)
+    except ValueError:
+        return s
+
+
+def _read_xlsx_sheets(path: Path, data_only: bool = True) -> tuple[list[str], dict[str, dict[int, list[Any]]]]:
+    """Read all worksheets from an .xlsx archive directly via XML (ignoring dimensions/drawings)."""
+    ns = {"m": _OOXML_MAIN}
+    sheet_order: list[str] = []
+    sheets_out: dict[str, dict[int, list[Any]]] = {}
+
+    with zipfile.ZipFile(path, "r") as zf:
+        names = set(zf.namelist())
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            t_tag = f"{{{_OOXML_MAIN}}}t"
+            for si in ss_root.findall("m:si", ns):
+                shared_strings.append("".join(el.text or "" for el in si.iter(t_tag)))
+
+        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+        rid_to_target: dict[str, str] = {}
+        for rel in rels_root:
+            rid = rel.attrib.get("Id")
+            target = (rel.attrib.get("Target") or "").lstrip("/")
+            if not rid or not target:
+                continue
+            if not target.startswith("xl/"):
+                target = posixpath.normpath(posixpath.join("xl", target))
+            else:
+                target = posixpath.normpath(target)
+            rid_to_target[rid] = target
+
+        t_tag = f"{{{_OOXML_MAIN}}}t"
+        for sh in wb_root.findall(".//m:sheets/m:sheet", ns):
+            name = sh.attrib.get("name", "")
+            rid = sh.attrib.get(_OOXML_REL_ID, "")
+            target = rid_to_target.get(rid, "")
+            if not name or not target or target not in names:
+                continue
+            sheet_order.append(name)
+            s_root = ET.fromstring(zf.read(target))
+            row_map: dict[int, list[Any]] = {}
+            next_row_num = 1
+            for row_el in s_root.findall(".//m:sheetData/m:row", ns):
+                r_attr = row_el.attrib.get("r")
+                row_num = int(r_attr) if (r_attr and r_attr.isdigit()) else next_row_num
+                next_row_num = row_num + 1
+                cells: dict[int, Any] = {}
+                next_col = 0
+                for c_el in row_el.findall("m:c", ns):
+                    ref = c_el.attrib.get("r", "")
+                    col_idx = _col_ref_to_idx(ref) if ref else None
+                    if col_idx is None:
+                        col_idx = next_col
+                    next_col = col_idx + 1
+
+                    c_type = c_el.attrib.get("t", "")
+                    f_el = c_el.find("m:f", ns)
+                    v_el = c_el.find("m:v", ns)
+                    is_el = c_el.find("m:is", ns)
+
+                    val: Any = None
+                    if not data_only and f_el is not None and f_el.text:
+                        val = "=" + f_el.text
+                    elif c_type == "s":
+                        if v_el is not None and v_el.text is not None:
+                            s_idx = int(v_el.text)
+                            val = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else None
+                    elif c_type == "inlineStr":
+                        if is_el is not None:
+                            val = "".join(el.text or "" for el in is_el.iter(t_tag))
+                    elif c_type == "str":
+                        val = v_el.text if v_el is not None else ""
+                    elif c_type == "b":
+                        val = (v_el.text == "1") if (v_el is not None and v_el.text is not None) else False
+                    elif c_type == "e":
+                        val = None
+                    elif v_el is not None and v_el.text is not None:
+                        val = _parse_numeric_text(v_el.text)
+
+                    if val is not None:
+                        cells[col_idx] = val
+
+                if cells:
+                    max_c = max(cells.keys()) + 1
+                    row_map[row_num] = [cells.get(i) for i in range(max_c)]
+            sheets_out[name] = row_map
+
+    return sheet_order, sheets_out
+
+
+def _rows_from_map(row_map: dict[int, list[Any]] | None) -> list[list[Any]]:
+    if not row_map:
+        return []
+    return [row_map[r] for r in sorted(row_map.keys())]
+
+
+def _read_sheet_dicts(sheets: dict[str, dict[int, list[Any]]], sheet_name: str) -> tuple[list[str], list[dict[str, Any]]]:
+    rows = _rows_from_map(sheets.get(sheet_name))
     if not rows:
         return [], []
     headers = [str(h).strip() if h is not None else "" for h in rows[0]]
@@ -255,11 +380,8 @@ def _read_sheet_dicts(wb: openpyxl.Workbook, sheet_name: str) -> tuple[list[str]
     return headers, out
 
 
-def _read_sheet_table(wb: openpyxl.Workbook, sheet_name: str) -> tuple[list[str], list[list[Any]]]:
-    if sheet_name not in wb.sheetnames:
-        return [], []
-    ws = wb[sheet_name]
-    rows = list(ws.iter_rows(values_only=True))
+def _read_sheet_table(sheets: dict[str, dict[int, list[Any]]], sheet_name: str) -> tuple[list[str], list[list[Any]]]:
+    rows = _rows_from_map(sheets.get(sheet_name))
     if not rows:
         return [], []
     raw_headers = list(rows[0])
@@ -287,14 +409,11 @@ def _is_replacement_row(rec: dict[str, Any]) -> bool:
 
 
 def _extract_raw_payload(raw_xlsx: Path) -> dict[str, Any]:
-    wb = openpyxl.load_workbook(raw_xlsx, data_only=True, read_only=False)
-    try:
-        _, dc_raw = _read_sheet_dicts(wb, "Depth_Charts")
-        _, ts_raw = _read_sheet_dicts(wb, "Team_Summary")
-        am_headers, am_rows = _read_sheet_table(wb, "Applied_Moves")
-        mv_headers, mv_rows = _read_sheet_table(wb, "MV_Bridge_Ref")
-    finally:
-        wb.close()
+    _, sheets = _read_xlsx_sheets(raw_xlsx, data_only=True)
+    _, dc_raw = _read_sheet_dicts(sheets, "Depth_Charts")
+    _, ts_raw = _read_sheet_dicts(sheets, "Team_Summary")
+    am_headers, am_rows = _read_sheet_table(sheets, "Applied_Moves")
+    mv_headers, mv_rows = _read_sheet_table(sheets, "MV_Bridge_Ref")
 
     dc_rows: list[dict[str, Any]] = []
     for rec in dc_raw:
@@ -457,25 +576,22 @@ def _inspect_prev_workbook(prev_xlsx: Path | None) -> tuple[bool, str | None, di
     if prev_xlsx is None or not prev_xlsx.exists():
         return False, None, None
     try:
-        wb = openpyxl.load_workbook(prev_xlsx, data_only=False, read_only=False)
-    except Exception:
-        return False, None, None
+        sheet_names, sheets = _read_xlsx_sheets(prev_xlsx, data_only=False)
 
-    try:
         selected_team: str | None = None
-        if "Team_Explorer" in wb.sheetnames:
-            ws_te = wb["Team_Explorer"]
-            b3 = ws_te["B3"].value
+        te_rows = sheets.get("Team_Explorer")
+        if te_rows and 3 in te_rows and len(te_rows[3]) > 1:
+            b3 = te_rows[3][1]
             if b3 is not None and not str(b3).startswith("="):
                 selected_team = _clean_str(b3)
 
-        if wb.sheetnames != EXPECTED_SHEETS:
+        if sheet_names != EXPECTED_SHEETS:
             return False, selected_team, None
 
-        dc_headers, dc_raw = _read_sheet_dicts(wb, "Depth_Charts")
-        ts_headers, ts_raw = _read_sheet_dicts(wb, "Team_Summary")
-        am_headers, am_rows = _read_sheet_table(wb, "Applied_Moves")
-        mv_headers, mv_rows = _read_sheet_table(wb, "MV_Bridge_Ref")
+        dc_headers, dc_raw = _read_sheet_dicts(sheets, "Depth_Charts")
+        ts_headers, ts_raw = _read_sheet_dicts(sheets, "Team_Summary")
+        am_headers, am_rows = _read_sheet_table(sheets, "Applied_Moves")
+        mv_headers, mv_rows = _read_sheet_table(sheets, "MV_Bridge_Ref")
 
         has_schema = (
             dc_headers == DC_ALL_HEADERS
@@ -543,8 +659,6 @@ def _inspect_prev_workbook(prev_xlsx: Path | None) -> tuple[bool, str | None, di
         return True, selected_team, _canonical_snapshot(prev_payload)
     except Exception:
         return False, None, None
-    finally:
-        wb.close()
 
 
 def _fill(color: str) -> PatternFill:
