@@ -380,9 +380,9 @@ def parse_eur_fee_to_usd(fee_text: str):
 
 def infer_league_tier(league_text: str) -> int:
     l = (league_text or "").lower()
-    if any(k in l for k in TIER1_LEAGUES):
+    if any(re.search(rf"\b{re.escape(k)}", l) for k in TIER1_LEAGUES):
         return 1
-    if any(k in l for k in TIER2_LEAGUES):
+    if any(re.search(rf"\b{re.escape(k)}", l) for k in TIER2_LEAGUES):
         return 2
     return 3
 
@@ -1456,6 +1456,61 @@ def _extract_usd_fee_from_text(text: str) -> int | None:
     return None
 
 
+_U18_BODY_SIGNALS = (
+    "u-18 entry mechanism", "u18 entry mechanism", "under-18 entry mechanism",
+    "u-17 youth national team", "u-17 world cup", "u-18 youth national team",
+    "u-15 and u-17 youth national", "youth national team",
+)
+
+
+def _extract_article_lead_blocks(blocks: list[str], title: str, limit: int = 8) -> list[str]:
+    """Skip pre-headline nav/menu items and short UI fragments to return substantive article paragraphs."""
+    if not blocks:
+        return []
+    t_key = norm_key(title)
+    start_idx = 0
+    if t_key:
+        for i, blk in enumerate(blocks):
+            if norm_key(blk) == t_key:
+                start_idx = i + 1
+                break
+    tail = blocks[start_idx:] if start_idx < len(blocks) else blocks
+    substantive = [b for b in tail if len(b) >= 60 or len(b.split()) >= 10]
+    if substantive:
+        return substantive[:limit]
+    return tail[:limit]
+
+
+def _extract_age_from_text(text: str) -> int | None:
+    m = re.search(r"\b(1[5-9]|2\d|3\d)-year-old\b", text, re.I)
+    if m:
+        return int(m.group(1))
+    m = re.search(
+        r"\b[A-Z\u00C0-\u024F][^\W\d_'-]+,\s*(1[5-9]|2\d|3\d),\s+"
+        r"(?:arrives|joins|returns|comes|has|was|is|spent|played|made|enters|brings|signs|signed|recently|competed|featured|began)\b",
+        text,
+    )
+    if m:
+        return int(m.group(1))
+    m = re.search(r"\bat age (1[5-9]|2\d|3\d)\b", text, re.I)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _extract_nt_caps_from_text(text: str) -> int | None:
+    for pat in (
+        r"\b(\d{1,3})\s+(?:senior\s+)?(?:international\s+)?caps\b",
+        r"\b(?:more than\s+)?(\d{1,3})\s+(?:senior\s+)?appearances\s+for\s+(?:the\s+)?[A-Z][a-z]+(?:\s+women['’]s)?\s+(?:senior\s+)?national\s+team\b",
+    ):
+        m = re.search(pat, text, re.I)
+        if m:
+            val = int(m.group(1))
+            if 1 <= val <= 350:
+                return val
+    return None
+
+
 def parse_non_asa_signing_article(
     club: str,
     title: str,
@@ -1465,7 +1520,7 @@ def parse_non_asa_signing_article(
     date_inferred: bool = False,
 ) -> dict | None:
     """
-    Parse a single-player incoming COLLEGE or INTL_TRANSFER announcement for a player
+    Parse a single-player incoming COLLEGE/U18 or INTL_TRANSFER announcement for a player
     not present in asa_player_lookup.csv. Returns a candidate move dict or None if uncertain.
     """
     tl = title.lower()
@@ -1481,7 +1536,8 @@ def parse_non_asa_signing_article(
         return None
 
     blocks = _extract_eos_blocks(article_html) if article_html else []
-    lead_text = " ".join(blocks[:8]) if blocks else ""
+    lead_blocks = _extract_article_lead_blocks(blocks, title, limit=8)
+    lead_text = " ".join(lead_blocks) if lead_blocks else ""
     combined = f"{title} {lead_text}"
     comb_low = combined.lower()
 
@@ -1502,25 +1558,30 @@ def parse_non_asa_signing_article(
         if pos_hint is None or pos_hint == "CB":
             pos = "CB"
 
-    is_college = any(k in comb_low for k in _COLLEGE_BODY_SIGNALS)
+    age = _extract_age_from_text(combined)
     has_intl_from = bool(re.search(r"\bfrom\s+[A-Z\u00C0-\u024F][^\W\d_]+(?:\s+[A-Z\u00C0-\u024F][^\W\d_]+){0,3}", title))
-    is_intl = (not is_college) and (has_intl_from or any(k in comb_low for k in _INTL_BODY_SIGNALS))
+    has_intl_body = any(k in comb_low for k in _INTL_BODY_SIGNALS)
+    has_pro_league = has_intl_from or has_intl_body or ("gainbridge super league" in comb_low) or ("usl super league" in comb_low)
+    has_u18_signal = any(k in comb_low for k in _U18_BODY_SIGNALS) or (age is not None and age <= 18)
+    is_u18_domestic = has_u18_signal and (not has_intl_from) and (not has_intl_body)
+    is_college = (not has_pro_league) and any(k in comb_low for k in _COLLEGE_BODY_SIGNALS)
+    is_intl = (not is_u18_domestic) and has_pro_league
 
-    if is_college:
+    if is_college or is_u18_domestic:
         if any(k in comb_low for k in (
             "first-team all-american", "1st-team all-american", "mac hermann",
             "defender of the year", "offensive player of the year",
             "midfielder of the year", "goalkeeper of the year", "player of the year",
         )):
             rookie_tier = 1
-        elif any(k in comb_low for k in (
+        elif is_u18_domestic or has_u18_signal or any(k in comb_low for k in (
             "all-american", "all-big ten", "all-big 12", "all-acc", "all-sec",
             "all-conference", "big ten", "big 12", "acc", "sec", "pac-12", "long-term",
         )):
             rookie_tier = 2
         else:
             rookie_tier = 3
-        return {
+        move = {
             "action": "UPSERT",
             "player_name": pname,
             "move_type": "COLLEGE",
@@ -1531,13 +1592,13 @@ def parse_non_asa_signing_article(
             "date_inferred": date_inferred,
             "notes": f"{date_tag} | {title} ({club} official)",
         }
+        if age is not None:
+            move["age"] = age
+        return move
 
     if is_intl:
-        age = None
-        m_age = re.search(r"\b(1[6-9]|2\d|3\d)-year-old\b", comb_low)
-        if m_age:
-            age = int(m_age.group(1))
         fee_usd = _extract_usd_fee_from_text(combined)
+        nt_caps = _extract_nt_caps_from_text(combined)
         league_tier = infer_league_tier(comb_low)
         move = {
             "action": "UPSERT",
@@ -1552,6 +1613,8 @@ def parse_non_asa_signing_article(
         }
         if age is not None:
             move["age"] = age
+        if nt_caps is not None:
+            move["nt_caps"] = nt_caps
         if fee_usd is not None:
             move["transfer_fee_usd"] = fee_usd
         return move
@@ -1764,10 +1827,20 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                     # For multi-player outgoing headlines, require all matched players to come from this club
                     # and at most one destination NWSL club (avoids misclassifying player-for-player swaps)
                     if (not is_multi) or (all_from_club and len(other_clubs) <= 1):
+                        tx_fee_usd = None
+                        if other_clubs and not is_multi:
+                            tx_html = cached_html or inline_html
+                            if not tx_html and article_url and "news.google.com" not in article_url:
+                                try:
+                                    tx_html = fetch_url(article_url, timeout=15)
+                                except Exception:
+                                    tx_html = ""
+                            lead_txt = " ".join(_extract_article_lead_blocks(_extract_eos_blocks(tx_html), title, limit=6)) if tx_html else ""
+                            tx_fee_usd = _extract_usd_fee_from_text(f"{title} {lead_txt}")
                         for rec in matched_asa:
                             asa_pos = rec.get("asa_pos") or infer_pos_from_text(title) or "CM"
                             if other_clubs:
-                                record_club_move({
+                                mv = {
                                     "action": "UPSERT",
                                     "player_name": rec["asa_name"],
                                     "move_type": "NWSL_TRANSFER",
@@ -1777,7 +1850,10 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                                     "move_date": date_tag,
                                     "date_inferred": date_inferred,
                                     "notes": f"{date_tag} | {title} ({club} official)",
-                                })
+                                }
+                                if tx_fee_usd is not None:
+                                    mv["transfer_fee_usd"] = tx_fee_usd
+                                record_club_move(mv)
                             else:
                                 record_club_move({
                                     "action": "UPSERT",
@@ -1791,16 +1867,27 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                                 })
                         continue
 
-                # Case D: Incoming signing / acquisition from another NWSL club
+                # Case D: Incoming signing / acquisition from another NWSL club (any 3-yr ASA 2024-2026 player)
                 if has_incoming_verb:
                     all_incoming_nwsl = all(
-                        (r.get("last_team") or "") and (r.get("last_team") or "") != club and str(r.get("last_season")) == "2026"
+                        (r.get("last_team") or "") and (r.get("last_team") or "") != club
+                        and str(r.get("last_season")) in {"2024", "2025", "2026"}
                         for r in matched_asa
                     )
                     if all_incoming_nwsl:
+                        tx_fee_usd = None
+                        if not is_multi:
+                            tx_html = cached_html or inline_html
+                            if not tx_html and article_url and "news.google.com" not in article_url:
+                                try:
+                                    tx_html = fetch_url(article_url, timeout=15)
+                                except Exception:
+                                    tx_html = ""
+                            lead_txt = " ".join(_extract_article_lead_blocks(_extract_eos_blocks(tx_html), title, limit=6)) if tx_html else ""
+                            tx_fee_usd = _extract_usd_fee_from_text(f"{title} {lead_txt}")
                         for rec in matched_asa:
                             asa_pos = rec.get("asa_pos") or infer_pos_from_text(title) or "CM"
-                            record_club_move({
+                            mv = {
                                 "action": "UPSERT",
                                 "player_name": rec["asa_name"],
                                 "move_type": "NWSL_TRANSFER",
@@ -1810,7 +1897,10 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                                 "move_date": date_tag,
                                 "date_inferred": date_inferred,
                                 "notes": f"{date_tag} | {title} ({club} official)",
-                            })
+                            }
+                            if tx_fee_usd is not None:
+                                mv["transfer_fee_usd"] = tx_fee_usd
+                            record_club_move(mv)
                         continue
                     elif all_from_club and not re.search(r"\btrad(?:e|es|ed|ing)\b|\bin exchange for\b", tl):
                         for rec in matched_asa:

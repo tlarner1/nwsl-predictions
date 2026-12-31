@@ -492,6 +492,151 @@ class TestScraperMoves(unittest.TestCase):
         self.assertFalse(s._has_outgoing_verb_to("club agrees to new deal to keep forward"))
         self.assertFalse(s._has_outgoing_verb_to("racing acquires sam hiatt via trade to strengthen defense"))
 
+    def test_lead_block_filtering_u18_prior_asa_and_fee_backfill(self):
+        import json
+        import subprocess
+        import tempfile
+        import update_moves_sheet as ums
+
+        asa_lkp = _make_asa([
+            ("Evelina Duljan", "W", "2025", "Houston Dash", "539"),
+            ("Michelle Cooper", "W", "2026", "Kansas City Current", "2282"),
+            ("Brooklyn Courtnall", "CB", "2026", "Bay FC", "849"),
+        ])
+
+        # 1. infer_league_tier must not match 'wsl' inside 'nwsl'
+        self.assertEqual(s.infer_league_tier("joins nwsl from gainbridge super league"), 3)
+        self.assertEqual(s.infer_league_tier("nwsl champions acquire brazilian from brasileirão feminino"), 2)
+        self.assertEqual(s.infer_league_tier("nwsl club signs star from fa wsl"), 1)
+
+        # 2. KC Current nav-heavy HTML (15 menu blocks before headline) -> Duda Sampaio parsed cleanly
+        nav_divs = "".join(f"<div>Menu Item {i}</div>" for i in range(16))
+        kc_html = f"""
+        <html><body>
+          {nav_divs}
+          <h1>Kansas City Current Acquires Brazilian Midfielder Duda Sampaio Through 2029</h1>
+          <p>KANSAS CITY (Dec. 30 2026) – The Kansas City Current announced today the acquisition of Brazilian international midfielder Duda Sampaio from Sport Club Corinthians Paulista through 2029 for an undisclosed transfer fee in the NWSL.</p>
+          <p>Sampaio, 25, arrives in Kansas City following an accomplished run with Corinthians, winning three Brasileirão Feminino championships. She has 55 caps for Brazil.</p>
+        </body></html>
+        """
+        sampaio = s.parse_non_asa_signing_article(
+            "Kansas City Current",
+            "Kansas City Current Acquires Brazilian Midfielder Duda Sampaio Through 2029",
+            "2026-12-30",
+            kc_html,
+            asa_lkp,
+        )
+        self.assertIsNotNone(sampaio)
+        self.assertEqual(sampaio["move_type"], "INTL_TRANSFER")
+        self.assertEqual(sampaio["player_name"], "Duda Sampaio")
+        self.assertEqual(sampaio["position"], "CM")
+        self.assertEqual(sampaio["age"], 25)
+        self.assertEqual(sampaio["nt_caps"], 55)
+        self.assertEqual(sampaio["league_tier"], 2)
+
+        # 3. Bay FC Meila Brewer (U18 / youth national team + UCLA) -> COLLEGE tier 2
+        brewer_html = """
+        <html><body>
+          <div>Back to News</div><div>12.28.26</div><div>Press Release</div><div>Bay FC Communications</div>
+          <h1>Bay FC Signs Defender Meila Brewer Through 2029 Season</h1>
+          <p>SAN JOSE, Calif. (Dec. 28, 2026) – Bay FC announced today that the club has signed defender Meila Brewer through the 2029 season.</p>
+          <p>View this post on Instagram</p>
+          <p>Brewer began her pro career in 2026 after representing UCLA in 2025 in the NCAA tournament.</p>
+          <p>Brewer has featured extensively for the U.S. U-15 and U-17 Youth National Teams and competed at the 2025 and 2026 U-17 World Cups.</p>
+        </body></html>
+        """
+        brewer = s.parse_non_asa_signing_article(
+            "Bay FC",
+            "Bay FC Signs Defender Meila Brewer Through 2029 Season",
+            "2026-12-28",
+            brewer_html,
+            asa_lkp,
+        )
+        self.assertIsNotNone(brewer)
+        self.assertEqual(brewer["move_type"], "COLLEGE")
+        self.assertEqual(brewer["player_name"], "Meila Brewer")
+        self.assertEqual(brewer["position"], "CB")
+        self.assertEqual(brewer["rookie_tier"], 2)
+
+        # 4. Prior-season (2025) ASA player Evelina Duljan -> NWSL_TRANSFER
+        duljan_feed = '<article><a href="https://example.com/duljan">Orlando Pride SC signs midfielder Evelina Duljan through 2029 NWSL season</a><time datetime="2026-12-28"></time></article>'
+        with mock.patch.dict(s.CLUB_NEWS_SOURCES, {"Orlando Pride": ("html", "https://example.com/news")}, clear=True), \
+             mock.patch.object(s, "fetch_url", side_effect=[duljan_feed, "<article><p>Signed through 2029.</p></article>"]):
+            parsed_duljan, _ = s.scrape_all_club_pages(asa_lkp, dt.date(2026, 11, 1))
+        self.assertEqual(len(parsed_duljan), 1)
+        self.assertEqual(
+            (parsed_duljan[0]["move_type"], parsed_duljan[0]["player_name"], parsed_duljan[0]["from_team"], parsed_duljan[0]["to_team"]),
+            ("NWSL_TRANSFER", "Evelina Duljan", "Houston Dash", "Orlando Pride"),
+        )
+
+        # 5. Single-player NWSL_TRANSFER extracts disclosed USD fee from article body
+        cooper_feed = '<article><a href="https://example.com/cooper">Seattle Reign FC Acquires Forward Michelle Cooper from Kansas City Current</a><time datetime="2026-12-29"></time></article>'
+        cooper_body = "<article><p>Seattle Reign FC acquired Michelle Cooper in exchange for a record $1.6 million transfer fee.</p></article>"
+        with mock.patch.dict(s.CLUB_NEWS_SOURCES, {"Seattle Reign FC": ("html", "https://example.com/news")}, clear=True), \
+             mock.patch.object(s, "fetch_url", side_effect=[cooper_feed, cooper_body]):
+            parsed_cooper, _ = s.scrape_all_club_pages(asa_lkp, dt.date(2026, 11, 1))
+        self.assertEqual(len(parsed_cooper), 1)
+        self.assertEqual(parsed_cooper[0].get("transfer_fee_usd"), 1_600_000)
+
+        # 6. update_moves_sheet backfills blank fee (preserving manual fee) and supersedes older loan-end DEPARTURE
+        base_rows = [
+            {
+                "move_date": "2026-12-29", "player_name": "Michelle Cooper",
+                "move_type": "NWSL_TRANSFER", "from_team": "Kansas City Current", "to_team": "Seattle Reign FC",
+                "position": "W", "soccerdonna_mv_eur": None, "transfer_fee_usd": None,
+                "age": None, "nt_caps": None, "league_tier": None, "rookie_tier": None,
+                "role": None, "min_override": None, "notes": "Official transfer",
+            },
+            {
+                "move_date": "2026-12-30", "player_name": "Duda Sampaio",
+                "move_type": "INTL_TRANSFER", "from_team": None, "to_team": "Kansas City Current",
+                "position": "CM", "soccerdonna_mv_eur": None, "transfer_fee_usd": 1_100_000.0,
+                "age": 25.0, "nt_caps": 55, "league_tier": 2, "rookie_tier": None,
+                "role": None, "min_override": None, "notes": "$1.1M reported fee",
+            },
+            {
+                "move_date": "2026-12-04", "player_name": "Brooklyn Courtnall",
+                "move_type": "DEPARTURE", "from_team": "San Diego Wave FC", "to_team": None,
+                "position": "CB", "soccerdonna_mv_eur": None, "transfer_fee_usd": None,
+                "age": None, "nt_caps": None, "league_tier": None, "rookie_tier": None,
+                "role": None, "min_override": None, "notes": "2026-12-04 | loan from Bay FC concluded",
+            },
+        ]
+        candidates = [
+            {
+                "action": "UPSERT", "player_name": "Michelle Cooper",
+                "move_type": "NWSL_TRANSFER", "from_team": "Kansas City Current", "to_team": "Seattle Reign FC",
+                "position": "W", "transfer_fee_usd": 1_600_000, "move_date": "2026-12-29", "notes": "Official",
+            },
+            {
+                "action": "UPSERT", "player_name": "Duda Sampaio",
+                "move_type": "INTL_TRANSFER", "to_team": "Kansas City Current",
+                "position": "CM", "transfer_fee_usd": 999_999, "move_date": "2026-12-30", "notes": "Should not overwrite",
+            },
+            {
+                "action": "UPSERT", "player_name": "Brooklyn Courtnall",
+                "move_type": "NWSL_TRANSFER", "from_team": "Bay FC", "to_team": "San Diego Wave FC",
+                "position": "CB", "transfer_fee_usd": 160_000, "move_date": "2026-12-30", "notes": "Permanent buyout",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            xlsx_path = Path(td) / "moves.xlsx"
+            json_path = Path(td) / "cands.json"
+            ums.write_clean_workbook(str(xlsx_path), base_rows, [["col", "req", "desc"]])
+            json_path.write_text(json.dumps(candidates), encoding="utf-8")
+            script = Path(__file__).resolve().parent / "update_moves_sheet.py"
+            subprocess.run(
+                [sys.executable, str(script), "--xlsx", str(xlsx_path), "--json", str(json_path)],
+                capture_output=True, text=True, check=True,
+            )
+            after_rows, _, _ = ums.read_existing_workbook(str(xlsx_path))
+            by_name = {r["player_name"]: r for r in after_rows}
+            self.assertEqual(by_name["Michelle Cooper"]["transfer_fee_usd"], 1_600_000.0)
+            self.assertEqual(by_name["Duda Sampaio"]["transfer_fee_usd"], 1_100_000.0)  # preserved manual fee
+            self.assertEqual(by_name["Brooklyn Courtnall"]["move_type"], "NWSL_TRANSFER")
+            self.assertEqual(by_name["Brooklyn Courtnall"]["transfer_fee_usd"], 160_000.0)
+            self.assertEqual(len(after_rows), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

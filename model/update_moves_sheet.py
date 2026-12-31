@@ -422,7 +422,7 @@ def main():
         else:
             resolved_date = cand_date or prev_date
 
-        # Exact duplicate check
+        # Exact duplicate check (preserve manual edits, but backfill blank metadata such as transfer_fee_usd)
         dup_row = next(
             (
                 r for r in existing
@@ -432,10 +432,27 @@ def main():
             None,
         )
         if dup_row is not None:
+            meta_updated = False
             if not dup_row.get("move_date") and resolved_date:
                 dup_row["move_date"] = resolved_date
                 dates_backfilled += 1
-            skipped.append(f"{pname} ({mtype} {f_team or '-'} -> {t_team or '-'}): already present")
+            for col, as_int in (
+                ("soccerdonna_mv_eur", False),
+                ("transfer_fee_usd", False),
+                ("age", False),
+                ("nt_caps", True),
+                ("league_tier", True),
+                ("rookie_tier", True),
+            ):
+                if dup_row.get(col) is None:
+                    cand_val = clean_num(item.get(col), as_int=as_int)
+                    if cand_val is not None:
+                        dup_row[col] = cand_val
+                        meta_updated = True
+            if meta_updated:
+                upgraded.append(f"{pname} ({mtype}): backfilled metadata")
+            else:
+                skipped.append(f"{pname} ({mtype} {f_team or '-'} -> {t_team or '-'}): already present")
             continue
 
         # Skip incoming move if player is already on to_team in 2026 ASA baseline (and not departed from to_team)
@@ -450,21 +467,39 @@ def main():
                     continue
 
         # Skip incoming signing if player already has a DEPARTURE from to_team
-        # (e.g. mid-season trade or loan return for a player already confirmed departed/FA)
+        # UNLESS a newer permanent NWSL_TRANSFER supersedes an older loan-concluded DEPARTURE from to_team
         if mtype in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE"}:
-            if any(norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE" and r["from_team"] == t_team for r in existing):
-                skipped.append(f"{pname} ({mtype} -> {t_team}): already departed {t_team}")
-                continue
+            dep_to_rows = [
+                r for r in existing
+                if norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE" and r["from_team"] == t_team
+            ]
+            if dep_to_rows:
+                can_supersede_loan = (
+                    mtype == "NWSL_TRANSFER"
+                    and resolved_date
+                    and all(
+                        "loan" in (r.get("notes") or "").lower()
+                        and r.get("move_date")
+                        and resolved_date > r["move_date"]
+                        for r in dep_to_rows
+                    )
+                )
+                if can_supersede_loan:
+                    existing = [r for r in existing if r not in dep_to_rows]
+                    removed.append(f"{pname} (superseded earlier loan-end DEPARTURE from {t_team} with permanent transfer)")
+                else:
+                    skipped.append(f"{pname} ({mtype} -> {t_team}): already departed {t_team}")
+                    continue
 
-        # Skip incoming addition if player already has LOAN_IN or SEI_RETURN to to_team
+        # Skip incoming addition if player already has LOAN_IN, SEI_RETURN, or another incoming arrival to to_team
         if mtype in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "LOAN_IN"}:
             if any(
                 norm_key(r["player_name"]) == pkey
-                and r["move_type"] in {"LOAN_IN", "SEI_RETURN"}
+                and r["move_type"] in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "LOAN_IN", "SEI_RETURN"}
                 and r["to_team"] == t_team
                 for r in existing
             ):
-                skipped.append(f"{pname} ({mtype} -> {t_team}): already returning to {t_team}")
+                skipped.append(f"{pname} ({mtype} -> {t_team}): already has incoming move to {t_team}")
                 continue
 
         # Upgrade existing DEPARTURE -> NWSL_TRANSFER (unless it's a mid-2026 transfer already in destination's ASA stats)
@@ -482,6 +517,10 @@ def main():
                     r["move_date"] = resolved_date or r.get("move_date")
                     if not r["position"]:
                         r["position"] = pos
+                    if r.get("transfer_fee_usd") is None:
+                        fee_v = clean_num(item.get("transfer_fee_usd"))
+                        if fee_v is not None:
+                            r["transfer_fee_usd"] = fee_v
                     if notes_v:
                         r["notes"] = notes_v
                     upgraded.append(f"{pname}: upgraded DEPARTURE ({f_team}) -> NWSL_TRANSFER ({f_team} -> {t_team})")
