@@ -28,6 +28,7 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-12-29,Elena Linari,INTL_TRANSFER,,Portland Thorns FC,CB,,,32.0,,1,,,,2026-12-29 | Portland Thorns Sign Italian International Defender Elena Linari (Portland Thorns FC official)
 2026-08-18,Ami Diallo,INTL_TRANSFER,,Seattle Reign FC,ST,,,26.0,2,3,,,,"2026-08-18 | Signed Ivorian forward from ASEC Mimosas through 2028; 0 ASA 2026 min, on Dec 3 EOS roster (reignfc.com)"
 2026-07-21,Alimata Bélem,INTL_TRANSFER,,Washington Spirit,CB,75000.0,,22.0,,1,,,,"2026-07-21 | Signed from SD Eibar (Liga F) through 2029; loan ends Dec 31, joining Spirit Jan 2027 preseason (washingtonspirit.com)"
+2026-12-31,Lily Boyden,INTL_TRANSFER,,Washington Spirit,CB,,,,,3,,,,2026-12-31 | Washington Spirit Signs Penn State Star Lily Boyden (Washington Spirit official)
 2026-12-28,Meila Brewer,COLLEGE,,Bay FC,CB,,,17.0,,,2,,,2026-12-28 | Bay FC Signs Defender Meila Brewer Through 2029 Season (U18 / U.S. U-17 YNT) (bayfc.com)
 2026-12-04,Jasmine Aikey,COLLEGE,,Denver Summit FC,W,,,,,,1,,,"2026-12-04 | 2025 MAC Hermann Trophy winner (Stanford); missed 2026 rookie season with Mar 2026 ACL tear, listed on active 2027 contracted roster for NWSL debut (denversummitfc.com)"
 2026-12-17,Ella Carter,COLLEGE,,Kansas City Current,DM,,,,,,2,,,2026-12-17 | Collegiate signing from Univ. of Virginia through 2027 (kansascitycurrent.com)
@@ -70,10 +71,12 @@ move_date,player_name,move_type,from_team,to_team,position,soccerdonna_mv_eur,tr
 2026-08-06,Kathrin Hendrich,DEPARTURE,Chicago Stars FC,,CB,,,,,,,,,2026-08-06 | Mid-2026 transfer to 1. FC Koln; not on Nov 24 EOS contracted roster (chicagostars.com)
 2026-10-04,Leila Ouahabi,DEPARTURE,Chicago Stars FC,,FB,,,,,,,,,2026-10-04 | Mid-2026 transfer to NJ/NY Gotham FC (already in Gotham ASA 2026) (chicagostars.com)
 2026-06-30,Leilanni Nesbeth,DEPARTURE,Chicago Stars FC,,CM,,,,,,,,,2026-06-30 | Mid-2026 mutual termination; not on Nov 24 EOS contracted roster (chicagostars.com)
+2026-12-28,Mackenzie Wood,DEPARTURE,Chicago Stars FC,,GK,,,,,,,,,"2026-12-28 | Chicago Stars FC Mutually Agrees to Part Ways with Mackenzie Wood, Sam Angel and Elise Evans (Chicago Stars FC official)"
 2026-11-24,Maitane López,DEPARTURE,Chicago Stars FC,,DM,,,,,,,,,Free agent departure
 2026-09-16,Manaka Hayashi,DEPARTURE,Chicago Stars FC,,CM,,,,,,,,,2026-09-16 | Mid-2026 transfer to Juventus; not on Nov 24 EOS contracted roster (chicagostars.com)
 2026-11-24,Natalia Kuikka,DEPARTURE,Chicago Stars FC,,FB,,,,,,,,,Free agent departure
 2026-11-24,Oihane Valdezate,DEPARTURE,Chicago Stars FC,,CB,,,,,,,,,Free agent departure
+2026-12-28,Samantha Cary,DEPARTURE,Chicago Stars FC,,FB,,,,,,,,,"2026-12-28 | Chicago Stars FC Mutually Agrees to Part Ways with Mackenzie Wood, Sam Angel and Elise Evans (Chicago Stars FC official)"
 2026-11-24,Simone Charley,DEPARTURE,Chicago Stars FC,,ST,,,,,,,,,Free agent departure
 2026-12-04,Camryn Biegalski,DEPARTURE,Denver Summit FC,,FB,,,,,,,,,2026-12-04 | End-of-season contract updates: contracted through end of 2026 / mutual option for 2027 not yet exercised; conversations ongoing (denversummitfc.com)
 2026-12-04,Gemma Bonner,DEPARTURE,Denver Summit FC,,CB,,,,,,,,,2026-12-04 | End-of-season contract updates: contracted through end of 2026 / out of contract; conversations ongoing (denversummitfc.com)
