@@ -446,15 +446,22 @@ mock_rk_grp <- tibble(
 res_rk <- allocate_group_minutes(mock_rk_grp, 8100, 2600)
 m_rk <- setNames(res_rk$proj_min, res_rk$player_name)
 assert_true(
-  m_rk[["Vet Transfer"]] > m_rk[["Rookie T1"]] &&
-    m_rk[["Rookie T1"]] > m_rk[["Rookie T2"]] &&
+  m_rk[["Vet Transfer"]] == 2600 &&
+    m_rk[["Rookie T1"]] >= m_rk[["Rookie T2"]] &&
     m_rk[["Rookie T2"]] > m_rk[["Rookie T3"]],
-  sprintf("Expected strictly descending minutes (Vet > T1 > T2 > T3), got %.0f / %.0f / %.0f / %.0f",
+  sprintf("Expected capped ordering (Vet=2600, T1>=T2>T3), got %.0f / %.0f / %.0f / %.0f",
           m_rk[["Vet Transfer"]], m_rk[["Rookie T1"]], m_rk[["Rookie T2"]], m_rk[["Rookie T3"]])
 )
-# Also verify exact ratio (0.80/0.55)^1.6 when uncapped
+# Also verify strictly descending order and exact ratios when uncapped (budget = 2500)
 res_rk_uncap <- allocate_group_minutes(mock_rk_grp, 2500, 2600)
 m_rku <- setNames(res_rk_uncap$proj_min, res_rk_uncap$player_name)
+assert_true(
+  m_rku[["Vet Transfer"]] > m_rku[["Rookie T1"]] &&
+    m_rku[["Rookie T1"]] > m_rku[["Rookie T2"]] &&
+    m_rku[["Rookie T2"]] > m_rku[["Rookie T3"]],
+  sprintf("Expected strictly descending uncapped minutes (Vet > T1 > T2 > T3), got %.1f / %.1f / %.1f / %.1f",
+          m_rku[["Vet Transfer"]], m_rku[["Rookie T1"]], m_rku[["Rookie T2"]], m_rku[["Rookie T3"]])
+)
 assert_near(m_rku[["Rookie T1"]] / m_rku[["Rookie T2"]], (0.80 / 0.55)^1.6, 1e-4, "T1/T2 uncapped ratio = (0.80/0.55)^1.6")
 assert_near(m_rku[["Rookie T2"]] / m_rku[["Rookie T3"]], (0.55 / 0.45)^1.6, 1e-4, "T2/T3 uncapped ratio = (0.55/0.45)^1.6")
 assert_near(m_rku[["Rookie T1"]] / m_rku[["Vet Transfer"]], 0.80^1.6, 1e-4, "T1/Vet uncapped ratio = 0.80^1.6")
