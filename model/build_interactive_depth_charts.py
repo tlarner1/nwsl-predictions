@@ -752,7 +752,10 @@ def _build_depth_charts_sheet(ws: openpyxl.worksheet.worksheet.Worksheet, dc_row
             18: f'=IF(B{r}="GK",2700,IF(OR(B{r}="CB",B{r}="FB"),5400,8100))',                          # R _grp_budget
             19: f'=IF(B{r}="GK",2700,2600)',                                                           # S _grp_max
             20: f"=MAX(250,MIN(S{r},1250+L{r}*16000))",                                                # T _talent_prior
-            21: f"=IF(AND(K{r}=TRUE,AL{r}>0),0.65*MIN(S{r},AL{r})+0.35*T{r},T{r})",                   # U _base_prio
+            21: (
+                f"=IF(AND(K{r}=TRUE,AL{r}>0),0.65*MIN(S{r},AL{r})+0.35*T{r},"
+                f'T{r}*IF(P{r}="Rookie_Tier_1",0.80,IF(P{r}="Rookie_Tier_2",0.55,IF(P{r}="Rookie_Tier_3",0.45,1))))'
+            ),                                                                                         # U _base_prio
             22: f'=IF(ISNUMBER(F{r}),1,IF(E{r}="Main Starter",1,0))',                                  # V _is_locked
             23: f'=IF(ISNUMBER(F{r}),MAX(0,MIN(S{r},F{r})),IF(E{r}="Main Starter",IF(B{r}="GK",2600,2400),0))',  # W _raw_lock
             24: f"=IF(V{r}=1,W{r}*MIN(1,IF(SUMIFS($W$2:$W${L},$Q$2:$Q${L},Q{r})>0,R{r}/SUMIFS($W$2:$W${L},$Q$2:$Q${L},Q{r}),1)),0)",  # X _lock_min

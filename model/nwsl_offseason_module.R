@@ -115,11 +115,19 @@ OFFSEASON_DEFAULTS <- list(
   # Default zero-leakage newcomer rating when no MV/tier is provided
   default_newcomer_g96 = -0.015,
 
-  # Empirical rookie tier priors (scaled g+ per 96)
+  # Empirical Year-1 rookie tier priors (scaled g+ per 96; 2022-2026 backtest, n = 264 signed rookies)
   rookie_tier_g96 = c(
-    "1" =  0.030,  # Blue-Chip (MAC Hermann / 1st-Team AA / Top-15 TDS / 3-4 yr deal)
-    "2" = -0.008,  # Power-4 Starter (All-Conference / Top-50 TDS)
-    "3" = -0.025   # Depth / Mid-Major / 1-year deal (replacement level)
+    "1" = -0.002,  # Blue-Chip (MAC Hermann / 1st-Team AA / Top-15 TDS / 3-4 yr deal)
+    "2" = -0.015,  # Power-4 Starter (All-Conference / Top-50 TDS)
+    "3" = -0.028   # Depth / Mid-Major / 1-year deal
+  ),
+
+  # Tiered Year-1 rookie minute-priority discount multipliers (adaptation / playing-time uncertainty)
+  # Backtested on 2022-2026 signed NWSL rookies (n = 233 on returning clubs)
+  rookie_min_mult = c(
+    "1" = 0.80,
+    "2" = 0.55,
+    "3" = 0.45
   ),
 
   # Empirically calibrated Bayesian Talent-Anchor + IncCF parameters (2022-2026 nested LOSO-CV)
@@ -594,10 +602,16 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
   if (!("prior_min_norm" %in% names(group_df))) {
     group_df$prior_min_norm <- NA_real_
   }
+  if (!("rating_source" %in% names(group_df))) {
+    group_df$rating_source <- NA_character_
+  }
+
+  rm_vec <- params$rookie_min_mult %||% c("1" = 0.80, "2" = 0.55, "3" = 0.45)
 
   df <- group_df |>
     mutate(
       role_key         = tolower(trimws(coalesce(as.character(role), ""))),
+      src_key          = trimws(coalesce(as.character(rating_source), "")),
       has_min_ov       = !is.na(min_override) & min_override >= 0,
       is_main_starter  = !has_min_ov & role_key == "main starter",
       is_locked        = has_min_ov | is_main_starter,
@@ -612,10 +626,17 @@ allocate_group_minutes <- function(group_df, budget, max_min, params = OFFSEASON
         prior_team_min
       ),
       talent_min_prior = pmax(250, pmin(max_min, 1250 + rating_g96 * 16000)),
+      rookie_mult = case_when(
+        src_key == "Rookie_Tier_1" ~ as.numeric(unname(rm_vec["1"])),
+        src_key == "Rookie_Tier_2" ~ as.numeric(unname(rm_vec["2"])),
+        src_key == "Rookie_Tier_3" ~ as.numeric(unname(rm_vec["3"])),
+        TRUE                       ~ 1.0
+      ),
+      rookie_mult = coalesce(rookie_mult, 1.0),
       base_priority = case_when(
         has_min_ov                        ~ raw_lock_min,
         is_returning & prior_min_eff > 0  ~ 0.65 * prior_min_eff + 0.35 * talent_min_prior,
-        TRUE                              ~ talent_min_prior
+        TRUE                              ~ talent_min_prior * rookie_mult
       ),
       priority = case_when(
         is_locked                                    ~ 0,

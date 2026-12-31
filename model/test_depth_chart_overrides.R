@@ -419,4 +419,46 @@ assert_near(predict_external_player_g96(league_tier = 3L, nt_caps =  2L, role_hi
 assert_near(predict_external_player_g96(league_tier = 1L, nt_caps = 10L, role_hint = "Starter",  mv_bridge = NULL),  0.019, 1e-6, "Rubric T1, 10 caps, Starter = +0.019")
 message(sprintf("  Verified Fee_Bridge & Rubric_Fallback: Kaylane equiv_MV=EUR %.0f, T1/T2/T3 rubric OK", mv_a18))
 
+message("=== [Test 10] Recalibrated College Rookie Priors & Tiered Minute-Priority Discount ===")
+assert_near(unname(OFFSEASON_DEFAULTS$rookie_tier_g96["1"]), -0.002, 1e-6, "Rookie Tier 1 prior = -0.002")
+assert_near(unname(OFFSEASON_DEFAULTS$rookie_tier_g96["2"]), -0.015, 1e-6, "Rookie Tier 2 prior = -0.015")
+assert_near(unname(OFFSEASON_DEFAULTS$rookie_tier_g96["3"]), -0.028, 1e-6, "Rookie Tier 3 prior = -0.028")
+assert_near(unname(OFFSEASON_DEFAULTS$rookie_min_mult["1"]),  0.80,  1e-6, "Rookie Tier 1 min mult = 0.80")
+assert_near(unname(OFFSEASON_DEFAULTS$rookie_min_mult["2"]),  0.55,  1e-6, "Rookie Tier 2 min mult = 0.55")
+assert_near(unname(OFFSEASON_DEFAULTS$rookie_min_mult["3"]),  0.45,  1e-6, "Rookie Tier 3 min mult = 0.45")
+
+# Compare identical-rating newcomers: ASA_3yr (1.00x) > Tier 1 (0.80x) > Tier 2 (0.55x) > Tier 3 (0.45x)
+mock_rk_grp <- tibble(
+  player_id      = c("vet", "t1", "t2", "t3"),
+  player_name    = c("Vet Transfer", "Rookie T1", "Rookie T2", "Rookie T3"),
+  position       = "CM",
+  pos_group      = "MID",
+  prior_team_min = 0,
+  prior_min_norm = 0,
+  rating_g96     = -0.002,
+  off_g96        = -0.0012,
+  def_g96        = -0.0008,
+  is_returning   = FALSE,
+  role           = NA_character_,
+  min_override   = NA_real_,
+  rating_source  = c("ASA_3yr", "Rookie_Tier_1", "Rookie_Tier_2", "Rookie_Tier_3")
+)
+res_rk <- allocate_group_minutes(mock_rk_grp, 8100, 2600)
+m_rk <- setNames(res_rk$proj_min, res_rk$player_name)
+assert_true(
+  m_rk[["Vet Transfer"]] > m_rk[["Rookie T1"]] &&
+    m_rk[["Rookie T1"]] > m_rk[["Rookie T2"]] &&
+    m_rk[["Rookie T2"]] > m_rk[["Rookie T3"]],
+  sprintf("Expected strictly descending minutes (Vet > T1 > T2 > T3), got %.0f / %.0f / %.0f / %.0f",
+          m_rk[["Vet Transfer"]], m_rk[["Rookie T1"]], m_rk[["Rookie T2"]], m_rk[["Rookie T3"]])
+)
+# Also verify exact ratio (0.80/0.55)^1.6 when uncapped
+res_rk_uncap <- allocate_group_minutes(mock_rk_grp, 2500, 2600)
+m_rku <- setNames(res_rk_uncap$proj_min, res_rk_uncap$player_name)
+assert_near(m_rku[["Rookie T1"]] / m_rku[["Rookie T2"]], (0.80 / 0.55)^1.6, 1e-4, "T1/T2 uncapped ratio = (0.80/0.55)^1.6")
+assert_near(m_rku[["Rookie T2"]] / m_rku[["Rookie T3"]], (0.55 / 0.45)^1.6, 1e-4, "T2/T3 uncapped ratio = (0.55/0.45)^1.6")
+assert_near(m_rku[["Rookie T1"]] / m_rku[["Vet Transfer"]], 0.80^1.6, 1e-4, "T1/Vet uncapped ratio = 0.80^1.6")
+message(sprintf("  Verified rookie priors (-0.002/-0.015/-0.028) & tiered min mult (0.80/0.55/0.45): T1=%.0f, T2=%.0f, T3=%.0f vs Vet=%.0f",
+                m_rku[["Rookie T1"]], m_rku[["Rookie T2"]], m_rku[["Rookie T3"]], m_rku[["Vet Transfer"]]))
+
 message("ALL DEPTH-CHART OVERRIDE, ALIGNED CONTINUITY & TALENT-ANCHOR TESTS PASSED!")

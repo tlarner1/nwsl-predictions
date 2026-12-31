@@ -49,7 +49,14 @@ def _eval_workbook_python(players: list[dict], teams: list[dict]) -> tuple[dict[
             is_ret = bool(row["is_returning"])
             prior_norm = float(row["prior_min_norm"])
             talent_prior = max(250.0, min(max_min, 1250.0 + r_g96 * 16000.0))
-            base_prio = (0.65 * min(max_min, prior_norm) + 0.35 * talent_prior) if (is_ret and prior_norm > 0) else talent_prior
+            rookie_mult = {"Rookie_Tier_1": 0.80, "Rookie_Tier_2": 0.55, "Rookie_Tier_3": 0.45}.get(
+                str(row.get("rating_source") or "").strip(), 1.0
+            )
+            base_prio = (
+                (0.65 * min(max_min, prior_norm) + 0.35 * talent_prior)
+                if (is_ret and prior_norm > 0)
+                else (talent_prior * rookie_mult)
+            )
             is_num_ov = isinstance(min_ov, (int, float)) and not isinstance(min_ov, bool)
             is_locked = 1 if (is_num_ov or role == "Main Starter") else 0
             raw_lock = (
@@ -374,6 +381,12 @@ class TestInteractiveDepthCharts(unittest.TestCase):
             self.assertEqual(ws_dc.cell(dc_by_key[("Denver Summit FC", "Janine Sonis")], 6).value, 2500)
             self.assertEqual(ws_dc.cell(dc_by_key[("Angel City FC", "Savannah King")], 2).value, "CB")
             self.assertEqual(ws_dc.cell(dc_by_key[("Angel City FC", "Savannah King")], 5).value, "Main Starter")
+            r_aikey = dc_by_key[("Denver Summit FC", "Jasmine Aikey")]
+            self.assertEqual(
+                ws_dc.cell(r_aikey, 21).value,
+                f"=IF(AND(K{r_aikey}=TRUE,AL{r_aikey}>0),0.65*MIN(S{r_aikey},AL{r_aikey})+0.35*T{r_aikey},"
+                f'T{r_aikey}*IF(P{r_aikey}="Rookie_Tier_1",0.80,IF(P{r_aikey}="Rookie_Tier_2",0.55,IF(P{r_aikey}="Rookie_Tier_3",0.45,1))))',
+            )
 
             # Verify hidden columns Q..AP are hidden
             for ci in range(17, len(bidc.DC_ALL_HEADERS) + 1):
