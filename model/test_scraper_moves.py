@@ -284,6 +284,127 @@ class TestScraperMoves(unittest.TestCase):
         self.assertEqual(len(orlando), 1)
         self.assertFalse(orlando[0]["title"].startswith("News Release "))
 
+    def test_soccerdonna_skips_loan_returns_and_extracts_league(self):
+        # 5+ rows required by scrape_soccerdonna table detection
+        def _row(cls, name, sid, pos_age, star_html, frm_club, frm_league, to_club, to_league, fee, date_str):
+            return f"""
+            <tr class="{cls}">
+              <td class="al"><table>
+                <tr><td></td><td><a href="/en/p/profil/spieler_{sid}.html" title="{name}">{name}</a> {star_html}</td></tr>
+                <tr><td>{pos_age}</td></tr>
+              </table></td>
+              <td class="ac"></td>
+              <td class="al"><table>
+                <tr><td></td><td><a href="/en/c/startseite/verein_1.html" title="{frm_club}">{frm_club}</a></td></tr>
+                <tr><td>{frm_league}</td></tr>
+              </table></td>
+              <td class="al"><table>
+                <tr><td></td><td><a href="/en/c/startseite/verein_2.html" title="{to_club}">{to_club}</a></td></tr>
+                <tr><td>{to_league}</td></tr>
+              </table></td>
+              <td class="ar">{fee}</td>
+              <td class="ar">{date_str}</td>
+            </tr>
+            """
+
+        html = "<table id='transfers'><tbody>" + "".join([
+            # Red asterisk = end of loan -> must be skipped
+            _row("dunkel", "Denise O'Sullivan", 10723, "Midfield, 32 years",
+                 '<b style="color:red;">*</b>', "Gotham FC", "NWSL", "Liverpool FC", "Women’s Super League", "-", "31.12.2026"),
+            _row("hell", "Heather Stainbrook", 96982, "Midfield, 25 years",
+                 '<b style="color:red;">*</b>', "Dallas Trinity FC", "USL Super League", "Washington Spirit", "NWSL", "-", "31.12.2026"),
+            # Permanent transfer from Tier 1 league (plain text in 2nd tr) -> must be kept with tier 1
+            _row("dunkel", "Jane Doe", 20001, "Striker, 24 years",
+                 "", "Chelsea FC", "Women's Super League", "Gotham FC", "NWSL", "500.000 €", "31.12.2026"),
+            # Green asterisk = loan start -> must be kept
+            _row("hell", "Loaned Star", 20002, "Midfield, 26 years",
+                 '<b style="color:green;">*</b>', "Arsenal WFC", "Women's Super League", "Bay FC", "NWSL", "-", "31.12.2026"),
+            # Permanent departure -> must be kept
+            _row("dunkel", "Anna Gasper", 20003, "Midfield, 29 years",
+                 "", "Chicago Stars FC", "NWSL", "Without Club", "", "-", "18.12.2026"),
+        ]) + "</tbody></table>"
+
+        with mock.patch.object(s, "fetch_url", return_value=html):
+            moves = s.scrape_soccerdonna(dt.date(2026, 11, 1))
+
+        names = [m["player_name"] for m in moves]
+        self.assertNotIn("Denise O'Sullivan", names)
+        self.assertNotIn("Heather Stainbrook", names)
+        self.assertEqual(names, ["Jane Doe", "Loaned Star", "Anna Gasper"])
+
+        jane = next(m for m in moves if m["player_name"] == "Jane Doe")
+        self.assertEqual(jane["move_type"], "INTL_TRANSFER")
+        self.assertEqual(jane["league_tier"], 1)
+        self.assertIn("Women's Super League", jane["notes"])
+
+        loaned = next(m for m in moves if m["player_name"] == "Loaned Star")
+        self.assertEqual(loaned["move_type"], "INTL_TRANSFER")
+        self.assertEqual(loaned["league_tier"], 1)
+
+    def test_update_moves_sheet_conflict_guards(self):
+        import json
+        import subprocess
+        import tempfile
+        import update_moves_sheet as ums
+
+        base_rows = [
+            {
+                "move_date": "2026-11-27", "player_name": "Princess Ademiluyi",
+                "move_type": "DEPARTURE", "from_team": "NJ/NY Gotham FC", "to_team": None,
+                "position": "ST", "soccerdonna_mv_eur": None, "transfer_fee_usd": None,
+                "age": None, "nt_caps": None, "league_tier": None, "rookie_tier": None,
+                "role": None, "min_override": None, "notes": "Transferred to Ipswich Town",
+            },
+            {
+                "move_date": "2026-11-24", "player_name": "Mackenzie Wood",
+                "move_type": "LOAN_IN", "from_team": None, "to_team": "Chicago Stars FC",
+                "position": "GK", "soccerdonna_mv_eur": None, "transfer_fee_usd": None,
+                "age": None, "nt_caps": None, "league_tier": None, "rookie_tier": None,
+                "role": None, "min_override": None, "notes": "Returned from loan",
+            },
+            {
+                "move_date": "2026-12-04", "player_name": "Mackenzie Wood",
+                "move_type": "DEPARTURE", "from_team": "Portland Thorns FC", "to_team": None,
+                "position": "GK", "soccerdonna_mv_eur": None, "transfer_fee_usd": None,
+                "age": None, "nt_caps": None, "league_tier": None, "rookie_tier": None,
+                "role": None, "min_override": None, "notes": "Loan ended",
+            },
+        ]
+        candidates = [
+            {
+                "action": "UPSERT", "player_name": "Princess Ademiluyi",
+                "move_type": "INTL_TRANSFER", "to_team": "NJ/NY Gotham FC",
+                "position": "ST", "move_date": "2026-12-31", "notes": "Loan return",
+            },
+            {
+                "action": "UPSERT", "player_name": "Mackenzie Wood",
+                "move_type": "NWSL_TRANSFER", "from_team": "Portland Thorns FC",
+                "to_team": "Chicago Stars FC", "position": "GK",
+                "move_date": "2026-12-31", "notes": "Loan return",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            xlsx_path = Path(td) / "moves.xlsx"
+            json_path = Path(td) / "cands.json"
+            ums.write_clean_workbook(str(xlsx_path), base_rows, [["col", "req", "desc"]])
+            json_path.write_text(json.dumps(candidates), encoding="utf-8")
+            script = Path(__file__).resolve().parent / "update_moves_sheet.py"
+            res = subprocess.run(
+                [sys.executable, str(script), "--xlsx", str(xlsx_path), "--json", str(json_path)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("CHANGES=0", res.stdout)
+            after_rows, _, _ = ums.read_existing_workbook(str(xlsx_path))
+            self.assertEqual(len(after_rows), 3)
+            self.assertEqual(
+                {(r["player_name"], r["move_type"], r["from_team"], r["to_team"]) for r in after_rows},
+                {
+                    ("Princess Ademiluyi", "DEPARTURE", "NJ/NY Gotham FC", None),
+                    ("Mackenzie Wood", "LOAN_IN", None, "Chicago Stars FC"),
+                    ("Mackenzie Wood", "DEPARTURE", "Portland Thorns FC", None),
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

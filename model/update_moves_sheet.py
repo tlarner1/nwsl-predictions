@@ -449,10 +449,22 @@ def main():
                     skipped.append(f"{pname} ({mtype} -> {t_team}): already on {t_team} 2026 ASA baseline")
                     continue
 
-        # Skip NWSL_TRANSFER if player already has a DEPARTURE from to_team (e.g. mid-season trade who later became FA)
-        if mtype == "NWSL_TRANSFER":
+        # Skip incoming signing if player already has a DEPARTURE from to_team
+        # (e.g. mid-season trade or loan return for a player already confirmed departed/FA)
+        if mtype in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE"}:
             if any(norm_key(r["player_name"]) == pkey and r["move_type"] == "DEPARTURE" and r["from_team"] == t_team for r in existing):
-                skipped.append(f"{pname} (NWSL_TRANSFER -> {t_team}): already departed {t_team}")
+                skipped.append(f"{pname} ({mtype} -> {t_team}): already departed {t_team}")
+                continue
+
+        # Skip incoming addition if player already has LOAN_IN or SEI_RETURN to to_team
+        if mtype in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "LOAN_IN"}:
+            if any(
+                norm_key(r["player_name"]) == pkey
+                and r["move_type"] in {"LOAN_IN", "SEI_RETURN"}
+                and r["to_team"] == t_team
+                for r in existing
+            ):
+                skipped.append(f"{pname} ({mtype} -> {t_team}): already returning to {t_team}")
                 continue
 
         # Upgrade existing DEPARTURE -> NWSL_TRANSFER (unless it's a mid-2026 transfer already in destination's ASA stats)

@@ -463,6 +463,17 @@ def scrape_nwsl_free_agency() -> list[dict]:
 # SOURCE 2: Soccerdonna NWSL Recent Transfers
 # ==============================================================================
 
+def _is_soccerdonna_loan_return(player_td) -> bool:
+    """Return True if Soccerdonna tags the player cell with a red '*' (end of loan)."""
+    for tag in player_td.find_all(["b", "span"]):
+        if tag.get_text(strip=True) != "*":
+            continue
+        style = (tag.get("style") or "").lower()
+        if re.search(r"\bcolor\s*:\s*(?:red|#(?:f00|ff0000))\b", style):
+            return True
+    return False
+
+
 def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
     moves = []
     try:
@@ -487,6 +498,7 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
         print("[WARN] Soccerdonna: transfer table not found", file=sys.stderr)
         return moves
 
+    skipped_loan_returns = 0
     for tr in target_rows:
         tds = tr.find_all("td", recursive=False)
         if len(tds) < 6:
@@ -498,6 +510,10 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
             continue
         tx_date = dt.date(int(m_date.group(3)), int(m_date.group(2)), int(m_date.group(1)))
         if tx_date < since_date:
+            continue
+
+        if _is_soccerdonna_loan_return(tds[0]):
+            skipped_loan_returns += 1
             continue
 
         p_link = tds[0].find("a", href=lambda h: h and "/profil/spieler_" in h)
@@ -531,6 +547,12 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
                     break
                 if txt and txt != "-":
                     league_name = txt
+            if not league_name:
+                inner_rows = td.find_all("tr")
+                if len(inner_rows) >= 2:
+                    cand = inner_rows[1].get_text(" ", strip=True)
+                    if cand and cand != "-" and cand.lower() != club_name.lower():
+                        league_name = cand
             return club_name.strip(), league_name.strip()
 
         from_raw, from_league = extract_club_and_league(tds[2])
@@ -599,7 +621,10 @@ def scrape_soccerdonna(since_date: dt.date) -> list[dict]:
                 "notes": f"{tx_date.isoformat()} | Departed {from_nwsl} -> {to_raw} (soccerdonna.de)",
             })
 
-    print(f"[Scraper] Soccerdonna (>= {since_date.isoformat()}): parsed {len(moves)} transfers.")
+    print(
+        f"[Scraper] Soccerdonna (>= {since_date.isoformat()}): parsed {len(moves)} transfers"
+        f" (skipped {skipped_loan_returns} loan returns)."
+    )
     return moves
 
 
