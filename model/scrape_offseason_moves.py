@@ -1559,6 +1559,24 @@ def parse_non_asa_signing_article(
     return None
 
 
+def _has_outgoing_verb_to(tl: str) -> bool:
+    """Return True if an outgoing verb (transfer/trade/send/deal ... to ...) appears as a verb."""
+    noun_prefixes = {
+        "via", "in", "a", "an", "the", "new", "loan", "permanent",
+        "short-term", "long-term", "multi-year", "one-year",
+        "two-year", "three-year", "four-year", "five-year",
+        "intra-league", "intraleague", "record", "blockbuster",
+    }
+    for m in re.finditer(r"\b(?:transfers?|trades?|sends?|deals?)\b", tl):
+        prefix = tl[:m.start()].rstrip()
+        prev_word = prefix.split()[-1] if prefix else ""
+        if prev_word in noun_prefixes or prev_word.endswith("-year"):
+            continue
+        if re.search(r"\bto\b", tl[m.end():]):
+            return True
+    return False
+
+
 def _build_headline_asa_index(asa_lkp: dict[str, dict]) -> list[tuple[str, dict]]:
     """
     Build (normalized_multiword_key, asa_record) pairs for headline matching.
@@ -1696,102 +1714,114 @@ def scrape_all_club_pages(asa_lkp: dict[str, dict], since_date: dt.date) -> tupl
                         matched_pkeys.add(rkey)
                         matched_asa.append(rec)
 
-            if len(matched_asa) == 1:
-                rec = matched_asa[0]
-                pname = rec["asa_name"]
-                asa_team = rec.get("last_team") or ""
-                asa_pos = rec.get("asa_pos") or infer_pos_from_text(title) or "CM"
+            if len(matched_asa) >= 1:
+                is_multi = len(matched_asa) > 1
                 other_clubs = [c for c in find_mentioned_clubs(title) if c != club]
+                all_from_club = all((r.get("last_team") or "") == club for r in matched_asa)
+                has_incoming_verb = bool(
+                    re.search(r"\b(?:re-?sign|sign)(?:s|ed|ing)?\b|\bacquir(?:e|es|ed|ing)\b|\badds?\b", tl)
+                    or _returns_to_nwsl_club(tl)
+                )
 
                 # Case A: Re-signing / extension / option exercised with SAME club
                 if (
                     any(k in tl for k in ("extend", "extension", "new contract", "re-sign", "exercises option", "exercises mutual option", "exercises club option"))
                     or bool(re.search(r"\bsecur(?:e|es|ed|ing)\b.+\bthrough\s+20\d{2}\b", tl))
                 ):
-                    if asa_team == club or not other_clubs:
-                        record_club_move({
-                            "action": "REMOVE_DEPARTURE",
-                            "player_name": pname,
-                            "from_team": club,
-                            "move_date": date_tag,
-                            "date_inferred": date_inferred,
-                            "notes": f"{date_tag} | {title} ({club} official)",
-                        })
+                    can_extend = (all_from_club and not other_clubs) if is_multi else (all_from_club or not other_clubs)
+                    if can_extend:
+                        for rec in matched_asa:
+                            record_club_move({
+                                "action": "REMOVE_DEPARTURE",
+                                "player_name": rec["asa_name"],
+                                "from_team": club,
+                                "move_date": date_tag,
+                                "date_inferred": date_inferred,
+                                "notes": f"{date_tag} | {title} ({club} official)",
+                            })
                         continue
 
                 # Case B: Retirement
-                if "retir" in tl:
-                    record_club_move({
-                        "action": "UPSERT",
-                        "player_name": pname,
-                        "move_type": "DEPARTURE",
-                        "from_team": club,
-                        "position": asa_pos,
-                        "move_date": date_tag,
-                        "date_inferred": date_inferred,
-                        "notes": f"{date_tag} | {title} ({club} official)",
-                    })
-                    continue
-
-                # Case C: Outgoing transfer / trade / mutual termination
-                if any(k in tl for k in ("mutually", "part ways", "termination", "departs", "permanently transfers", "transfers ", "trades ", "sends ", "deals ")):
-                    is_outgoing = (
-                        any(k in tl for k in ("mutually", "part ways", "termination", "departs"))
-                        or bool(re.search(r"\b(?:transfers|trades|sends|deals)\b.+\bto\b", tl))
-                    )
-                    if is_outgoing:
-                        if other_clubs:
-                            record_club_move({
-                                "action": "UPSERT",
-                                "player_name": pname,
-                                "move_type": "NWSL_TRANSFER",
-                                "from_team": club,
-                                "to_team": other_clubs[0],
-                                "position": asa_pos,
-                                "move_date": date_tag,
-                                "date_inferred": date_inferred,
-                                "notes": f"{date_tag} | {title} ({club} official)",
-                            })
-                        else:
-                            record_club_move({
-                                "action": "UPSERT",
-                                "player_name": pname,
-                                "move_type": "DEPARTURE",
-                                "from_team": club,
-                                "position": asa_pos,
-                                "move_date": date_tag,
-                                "date_inferred": date_inferred,
-                                "notes": f"{date_tag} | {title} ({club} official)",
-                            })
-                        continue
-
-                # Case D: Incoming signing / acquisition from another NWSL club
-                if (
-                    re.search(r"\b(?:re-?sign|sign)(?:s|ed|ing)?\b|\bacquir(?:e|es|ed|ing)\b|\badds\b", tl)
-                    or _returns_to_nwsl_club(tl)
-                ):
-                    if asa_team and asa_team != club and str(rec.get("last_season")) == "2026":
+                if "retir" in tl and (not is_multi or all_from_club):
+                    for rec in matched_asa:
+                        asa_pos = rec.get("asa_pos") or infer_pos_from_text(title) or "CM"
                         record_club_move({
                             "action": "UPSERT",
-                            "player_name": pname,
-                            "move_type": "NWSL_TRANSFER",
-                            "from_team": asa_team,
-                            "to_team": club,
+                            "player_name": rec["asa_name"],
+                            "move_type": "DEPARTURE",
+                            "from_team": club,
                             "position": asa_pos,
                             "move_date": date_tag,
                             "date_inferred": date_inferred,
                             "notes": f"{date_tag} | {title} ({club} official)",
                         })
+                    continue
+
+                # Case C: Outgoing transfer / trade / mutual termination
+                is_direct_dep = bool(re.search(r"\b(?:mutually|part ways|termination|departs?)\b", tl))
+                is_outgoing_verb = (not has_incoming_verb) and _has_outgoing_verb_to(tl)
+                if is_direct_dep or is_outgoing_verb:
+                    # For multi-player outgoing headlines, require all matched players to come from this club
+                    # and at most one destination NWSL club (avoids misclassifying player-for-player swaps)
+                    if (not is_multi) or (all_from_club and len(other_clubs) <= 1):
+                        for rec in matched_asa:
+                            asa_pos = rec.get("asa_pos") or infer_pos_from_text(title) or "CM"
+                            if other_clubs:
+                                record_club_move({
+                                    "action": "UPSERT",
+                                    "player_name": rec["asa_name"],
+                                    "move_type": "NWSL_TRANSFER",
+                                    "from_team": club,
+                                    "to_team": other_clubs[0],
+                                    "position": asa_pos,
+                                    "move_date": date_tag,
+                                    "date_inferred": date_inferred,
+                                    "notes": f"{date_tag} | {title} ({club} official)",
+                                })
+                            else:
+                                record_club_move({
+                                    "action": "UPSERT",
+                                    "player_name": rec["asa_name"],
+                                    "move_type": "DEPARTURE",
+                                    "from_team": club,
+                                    "position": asa_pos,
+                                    "move_date": date_tag,
+                                    "date_inferred": date_inferred,
+                                    "notes": f"{date_tag} | {title} ({club} official)",
+                                })
                         continue
-                    elif asa_team == club:
-                        record_club_move({
-                            "action": "REMOVE_DEPARTURE",
-                            "player_name": pname,
-                            "from_team": club,
-                            "move_date": date_tag,
-                            "date_inferred": date_inferred,
-                            "notes": f"{date_tag} | {title} ({club} official)",
-                        })
+
+                # Case D: Incoming signing / acquisition from another NWSL club
+                if has_incoming_verb:
+                    all_incoming_nwsl = all(
+                        (r.get("last_team") or "") and (r.get("last_team") or "") != club and str(r.get("last_season")) == "2026"
+                        for r in matched_asa
+                    )
+                    if all_incoming_nwsl:
+                        for rec in matched_asa:
+                            asa_pos = rec.get("asa_pos") or infer_pos_from_text(title) or "CM"
+                            record_club_move({
+                                "action": "UPSERT",
+                                "player_name": rec["asa_name"],
+                                "move_type": "NWSL_TRANSFER",
+                                "from_team": rec["last_team"],
+                                "to_team": club,
+                                "position": asa_pos,
+                                "move_date": date_tag,
+                                "date_inferred": date_inferred,
+                                "notes": f"{date_tag} | {title} ({club} official)",
+                            })
+                        continue
+                    elif all_from_club and not re.search(r"\btrad(?:e|es|ed|ing)\b|\bin exchange for\b", tl):
+                        for rec in matched_asa:
+                            record_club_move({
+                                "action": "REMOVE_DEPARTURE",
+                                "player_name": rec["asa_name"],
+                                "from_team": club,
+                                "move_date": date_tag,
+                                "date_inferred": date_inferred,
+                                "notes": f"{date_tag} | {title} ({club} official)",
+                            })
                         continue
 
             elif len(matched_asa) == 0 and re.search(r"\b(?:signs?|acquires?|adds?)\b", tl):

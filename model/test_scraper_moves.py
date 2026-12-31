@@ -405,6 +405,93 @@ class TestScraperMoves(unittest.TestCase):
                 },
             )
 
+    def test_multi_player_trades_plural_verbs_and_swap_guards(self):
+        asa_lkp = _make_asa([
+            ("Sam Hiatt", "CB", "2026", "Portland Thorns FC", "2138"),
+            ("Mary Vignola", "FB", "2026", "Portland Thorns FC", "2329"),
+            ("Emma Sears", "W", "2026", "Racing Louisville FC", "2000"),
+        ])
+
+        def _run_headline(club: str, title: str, date_str: str = "2026-12-28"):
+            feed_html = (
+                f'<article><a href="https://example.com/{s.norm_key(title).replace(" ", "-")}">'
+                f'{title}</a><time datetime="{date_str}"></time></article>'
+            )
+            with mock.patch.dict(s.CLUB_NEWS_SOURCES, {club: ("html", "https://example.com/news")}, clear=True), \
+                 mock.patch.object(s, "fetch_url", return_value=feed_html):
+                return s.scrape_all_club_pages(asa_lkp, dt.date(2026, 11, 1))
+
+        # 1. Exact Portland Thorns multi-player trade headline with plural verb "Trade"
+        parsed, _ = _run_headline(
+            "Portland Thorns FC",
+            "Portland Thorns Trade Defenders Sam Hiatt, M.A. Vignola to Racing Louisville FC",
+        )
+        self.assertEqual(
+            {(m["action"], m["move_type"], m["player_name"], m["from_team"], m["to_team"], m["position"], m["move_date"]) for m in parsed},
+            {
+                ("UPSERT", "NWSL_TRANSFER", "Sam Hiatt", "Portland Thorns FC", "Racing Louisville FC", "CB", "2026-12-28"),
+                ("UPSERT", "NWSL_TRANSFER", "Mary Vignola", "Portland Thorns FC", "Racing Louisville FC", "FB", "2026-12-28"),
+            },
+        )
+
+        # 2. Multi-player incoming acquisition headline
+        parsed_in, _ = _run_headline(
+            "Racing Louisville FC",
+            "Racing Louisville FC Acquires Defenders Sam Hiatt and M.A. Vignola from Portland Thorns",
+        )
+        self.assertEqual(
+            {(m["action"], m["move_type"], m["player_name"], m["from_team"], m["to_team"]) for m in parsed_in},
+            {
+                ("UPSERT", "NWSL_TRANSFER", "Sam Hiatt", "Portland Thorns FC", "Racing Louisville FC"),
+                ("UPSERT", "NWSL_TRANSFER", "Mary Vignola", "Portland Thorns FC", "Racing Louisville FC"),
+            },
+        )
+
+        # 3. Incoming acquisition mentioning "via Trade to ..." must NOT trigger outgoing Case C
+        parsed_via, _ = _run_headline(
+            "Racing Louisville FC",
+            "Racing Louisville FC Acquires Sam Hiatt via Trade to Bolster Backline",
+        )
+        self.assertEqual(
+            [(m["action"], m["move_type"], m["player_name"], m["from_team"], m["to_team"]) for m in parsed_via],
+            [("UPSERT", "NWSL_TRANSFER", "Sam Hiatt", "Portland Thorns FC", "Racing Louisville FC")],
+        )
+
+        # 4. Multi-player extension for same club
+        parsed_ext, _ = _run_headline(
+            "Portland Thorns FC",
+            "Portland Thorns Extend Defenders Sam Hiatt and M.A. Vignola Through 2028",
+        )
+        self.assertEqual(
+            {(m["action"], m["player_name"], m["from_team"]) for m in parsed_ext},
+            {
+                ("REMOVE_DEPARTURE", "Sam Hiatt", "Portland Thorns FC"),
+                ("REMOVE_DEPARTURE", "Mary Vignola", "Portland Thorns FC"),
+            },
+        )
+
+        # 5. Player-for-player swap (mixed last_team clubs) must NOT be auto-parsed in one direction
+        parsed_swap, report_swap = _run_headline(
+            "Portland Thorns FC",
+            "Portland Thorns Trade Sam Hiatt to Racing Louisville FC in Exchange for Emma Sears",
+        )
+        self.assertEqual(parsed_swap, [])
+        self.assertTrue(any("review=1" in line for line in report_swap))
+
+        # 6. Outgoing trade headline framed as acquiring funds must NOT emit REMOVE_DEPARTURE
+        parsed_funds, _ = _run_headline(
+            "Portland Thorns FC",
+            "Portland Thorns Acquire $300,000 in Trade for Sam Hiatt",
+        )
+        self.assertEqual(parsed_funds, [])
+
+        # 7. _has_outgoing_verb_to ignores noun phrases like "two-year deal to" and "via trade to"
+        self.assertTrue(s._has_outgoing_verb_to("portland thorns trade sam hiatt to racing louisville fc"))
+        self.assertTrue(s._has_outgoing_verb_to("chicago stars send defender to bay fc"))
+        self.assertFalse(s._has_outgoing_verb_to("utah royals fc signs didi haracic to a two-year deal"))
+        self.assertFalse(s._has_outgoing_verb_to("club agrees to new deal to keep forward"))
+        self.assertFalse(s._has_outgoing_verb_to("racing acquires sam hiatt via trade to strengthen defense"))
+
 
 if __name__ == "__main__":
     unittest.main()
