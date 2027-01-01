@@ -637,6 +637,47 @@ class TestScraperMoves(unittest.TestCase):
             self.assertEqual(by_name["Brooklyn Courtnall"]["transfer_fee_usd"], 160_000.0)
             self.assertEqual(len(after_rows), 3)
 
+    def test_mononym_alias_and_incoming_dedup(self):
+        """Soccerdonna mononyms (e.g. 'Kaylane' vs 'Kaylane Vieira') must not duplicate incoming moves."""
+        import json
+        import subprocess
+        import tempfile
+        import update_moves_sheet as ums
+
+        self.assertEqual(s.canonical_name("Kaylane"), "Kaylane Vieira")
+
+        base_rows = [
+            {
+                "move_date": "2026-12-18", "player_name": "Kaylane Vieira",
+                "move_type": "INTL_TRANSFER", "from_team": None, "to_team": "Kansas City Current",
+                "position": "AM", "soccerdonna_mv_eur": None, "transfer_fee_usd": 1_000_000.0,
+                "age": 18.0, "nt_caps": 4, "league_tier": 2, "rookie_tier": None,
+                "role": None, "min_override": None, "notes": "Official $1M signing from Flamengo",
+            },
+        ]
+        candidates = [
+            {
+                "action": "UPSERT", "player_name": "Kaylane",
+                "move_type": "COLLEGE", "to_team": "Kansas City Current",
+                "position": "CM", "age": 18, "rookie_tier": 2,
+                "move_date": "2027-01-01", "notes": "2027-01-01 | Signed from CR Flamengo U18 (soccerdonna.de)",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            xlsx_path = Path(td) / "moves.xlsx"
+            json_path = Path(td) / "cands.json"
+            ums.write_clean_workbook(str(xlsx_path), base_rows, [["col", "req", "desc"]])
+            json_path.write_text(json.dumps(candidates), encoding="utf-8")
+            script = Path(__file__).resolve().parent / "update_moves_sheet.py"
+            subprocess.run(
+                [sys.executable, str(script), "--xlsx", str(xlsx_path), "--json", str(json_path)],
+                capture_output=True, text=True, check=True,
+            )
+            after_rows, _, _ = ums.read_existing_workbook(str(xlsx_path))
+            self.assertEqual(len(after_rows), 1)
+            self.assertEqual(after_rows[0]["player_name"], "Kaylane Vieira")
+            self.assertEqual(after_rows[0]["move_type"], "INTL_TRANSFER")
+
 
 if __name__ == "__main__":
     unittest.main()

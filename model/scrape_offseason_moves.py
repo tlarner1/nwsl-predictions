@@ -176,6 +176,7 @@ NAME_ALIASES = {
     "sammy smith": "Samantha Smith",
     "samantha angel": "Samantha Cary",
     "sam angel": "Samantha Cary",
+    "kaylane": "Kaylane Vieira",
 }
 
 STAFF_EXCLUSIONS = (

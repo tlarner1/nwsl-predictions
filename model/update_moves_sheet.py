@@ -492,11 +492,31 @@ def main():
                     continue
 
         # Skip incoming addition if player already has LOAN_IN, SEI_RETURN, or another incoming arrival to to_team
+        # Also catch mononym vs full-name variants (e.g. Soccerdonna "Kaylane" vs "Kaylane Vieira") on the same club.
         if mtype in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "LOAN_IN"}:
+            cand_age = clean_num(item.get("age"))
+            p_toks = pkey.split()
+
+            def _same_incoming_player(existing_row) -> bool:
+                rkey = norm_key(existing_row["player_name"])
+                if rkey == pkey:
+                    return True
+                r_toks = rkey.split()
+                # Match single-token mononym (len >= 4) against first token of a multi-token name on the same club
+                if (
+                    (len(p_toks) == 1 and len(r_toks) >= 2 and len(p_toks[0]) >= 4 and r_toks[0] == p_toks[0])
+                    or (len(r_toks) == 1 and len(p_toks) >= 2 and len(r_toks[0]) >= 4 and p_toks[0] == r_toks[0])
+                ):
+                    r_age = existing_row.get("age")
+                    if cand_age is not None and r_age is not None and abs(cand_age - r_age) > 1:
+                        return False
+                    return True
+                return False
+
             if any(
-                norm_key(r["player_name"]) == pkey
-                and r["move_type"] in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "LOAN_IN", "SEI_RETURN"}
+                r["move_type"] in {"NWSL_TRANSFER", "INTL_TRANSFER", "COLLEGE", "LOAN_IN", "SEI_RETURN"}
                 and r["to_team"] == t_team
+                and _same_incoming_player(r)
                 for r in existing
             ):
                 skipped.append(f"{pname} ({mtype} -> {t_team}): already has incoming move to {t_team}")
